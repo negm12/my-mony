@@ -23,7 +23,7 @@ In https://console.firebase.google.com:
 2. Authentication: get started, then enable **Email/Password** and **Google** as sign-in methods.
 3. Firestore Database: create a database in **production mode**. Choose a location near you; it cannot be changed later.
 4. Project settings, Your apps: add a **Web** app and copy the `firebaseConfig` values.
-5. Paste them into `src/firebase.config.ts`.
+5. Paste them into `src/firebase.config.ts`, and put the project ID in `.firebaserc`.
 
 These values are not passwords. Never share a service account key.
 
@@ -31,14 +31,14 @@ These values are not passwords. Never share a service account key.
 
 ```
 npx firebase-tools@latest login
-npm run deploy -- --project YOUR_PROJECT_ID
+npm run deploy
 ```
 
 This publishes the app and the privacy rules in `firestore.rules`.
 
 ## 4. Install on your phone
 
-Open `https://YOUR_PROJECT_ID.firebaseapp.com`.
+Open `https://test-e77e7.firebaseapp.com`.
 
 - Android: Chrome menu, **Add to Home screen**, Install.
 - iPhone: Safari Share button, **Add to Home Screen**.
