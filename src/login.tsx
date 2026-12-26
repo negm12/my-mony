@@ -1,17 +1,19 @@
-import { useState, type FormEvent } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { lang } from './ctx'
+import { CodeForm } from './twostep'
 import type { Key } from './i18n'
 
 type Cloud = typeof import('./cloud')
-export type Mode = 'signin' | 'signup' | 'reset'
-const PATH = { signin: '/login', signup: '/signup', reset: '/forgot' }
+export type Mode = 'signin' | 'signup' | 'reset' | 'code'
+const PATH = { code: '/verify', signin: '/login', signup: '/signup', reset: '/forgot' }
 
 export function Login({ mode, cloud, L, setL, onDone }: { mode: Mode; cloud: Cloud; L: 0 | 1; setL: (l: 0 | 1) => void; onDone: () => void }) {
   const { t } = lang(L)
   // next is kept while moving between the sign-in pages.
   const next = useSearchParams()[0].get('next')
   const to = (m: Mode) => ({ pathname: PATH[m], search: next ? `?next=${encodeURIComponent(next)}` : '' })
+  const navigate = useNavigate()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [pass, setPass] = useState('')
@@ -22,8 +24,15 @@ export function Login({ mode, cloud, L, setL, onDone }: { mode: Mode; cloud: Clo
   const [sent, setSent] = useState(false)
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true); setErr(null)
-    try { await f(); onDone() } catch (e) { console.error(e); setErr(cloud.authError(e)) } finally { setBusy(false) }
+    try { await f(); onDone() } catch (e) {
+      if (cloud.askCode(e)) return void navigate(to('code'))
+      console.error(e); setErr(cloud.authError(e))
+    } finally { setBusy(false) }
   }
+  // Finishes a Google sign-in that had to leave this page. Quiet, since usually there is none.
+  useEffect(() => {
+    if (mode === 'signin') cloud.returned().then(r => { if (r) onDone() }, e => { if (cloud.askCode(e)) void navigate(to('code')); else setErr(cloud.authError(e)) })
+  }, [])
   const submit = (e: FormEvent) => {
     e.preventDefault()
     const m = email.trim()
@@ -37,6 +46,14 @@ export function Login({ mode, cloud, L, setL, onDone }: { mode: Mode; cloud: Clo
       else await cloud.signInEmail(m, pass)
     })
   }
+  if (mode === 'code') return (
+    <>
+      <h1 className="font-num text-4xl leading-tight font-semibold">{t('enterc')}</h1>
+      <p>{t('entercp')}</p>
+      <CodeForm focus L={L} button="verify" error={cloud.authError} submit={async c => { await cloud.finishSignIn(c); onDone() }} />
+      <Link className="py-2 text-rose justify-self-start" to={to('signin')}>{t('backin')}</Link>
+    </>
+  )
   return (
     <>
       <h1 className="font-num text-5xl leading-tight font-semibold">{t('title')}</h1>

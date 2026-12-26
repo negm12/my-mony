@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useBlocker } from 'react-router'
 import { M, Seg, useApp } from './ctx'
 import type { Key } from './i18n'
+import { TwoStep } from './twostep'
 import { addLock, hasLock, lockSupported, removeLock } from './lock'
 import * as g from './logic'
 import type { Acc, Cat, Data, Fixed, Name, Op, Tx, TxType } from './types'
@@ -357,7 +358,7 @@ export function LockOffer() {
 }
 
 function Account() {
-  const { t, who, confirmAgain } = useApp()
+  const { t, who, cloud, open } = useApp()
   const [can, setCan] = useState<boolean | null>(null)
   const [on, setOn] = useState(() => hasLock(who!.uid))
   const [msg, setMsg] = useState<Key | null>(null)
@@ -371,10 +372,14 @@ function Account() {
     <>
       <h2>{t('account')}</h2>
       <p className="mt-2 break-words">{who!.name}<span className="soft block">{who!.email}</span></p>
-      {!who!.verified && who!.email && <div className="row mt-2"><p className="soft">{t('unver')}</p><button className="flex-none" onClick={() => confirmAgain?.().then(() => setMsg('resent'), () => setMsg('e_many'))}>{t('resend')}</button></div>}
+      {!who!.verified && who!.email && <div className="row mt-2"><p className="soft">{t('unver')}</p><button className="flex-none" onClick={() => cloud!.confirmAgain().then(() => setMsg('resent'), () => setMsg('e_many'))}>{t('resend')}</button></div>}
       <div className="row mt-5">
         <div><b className="font-semibold">{t('lock')}</b><p className="soft">{t(can === false && !on ? 'lockno' : 'lockp')}</p></div>
         {(can || on) && <button className="flex-none" aria-pressed={on} onClick={flip}>{t(on ? 'lockoff' : 'lockon')}</button>}
+      </div>
+      <div className="row mt-5">
+        <div><b className="font-semibold">{t('two')}</b>{who!.twoStep && <span className="in"> {t('ison')}</span>}<p className="soft">{t('twop')}</p></div>
+        <button className="flex-none" onClick={() => open('/settings/two-step')}>{t(who!.twoStep ? 'manage' : 'setupb')}</button>
       </div>
       <p className="err" role="status">{msg && t(msg)}</p>
     </>
@@ -393,12 +398,12 @@ function GoalForm() {
 }
 
 /** Forms and their addresses. each returns null when the address names a record that does not exist. */
-export function modalAt(path: string, search: string, d: Data): { parent: string; body: ReactNode } | null {
+export function modalAt(path: string, search: string, d: Data, signedIn: boolean): { parent: string; body: ReactNode } | null {
   const [a, b, c, ...rest] = path.split('/').filter(Boolean)
   if (rest.length) return null
   const one = !c
   switch (a) {
-    case 'settings': return b ? null : { parent: '/', body: <Settings /> }
+    case 'settings': return !b ? { parent: '/', body: <Settings /> } : b === 'two-step' && one ? { parent: '/', body: signedIn ? <TwoStep /> : null } : null
     case 'check': return b ? null : { parent: '/', body: <CheckForm /> }
     case 'plan': return b === 'goal' && one ? { parent: '/plan', body: <GoalForm /> } : null
     case 'transactions': {

@@ -18,7 +18,9 @@ export interface Ctx {
   leave?: () => Promise<void>
   /** The signed-in person, or null when saving only in this browser. */
   who: Who | null
-  confirmAgain?: () => Promise<void>
+  cloud: typeof import('./cloud') | null
+  /** Reads the signed-in person again after a change to the account. */
+  refresh: () => void
   /** The last AI answer, kept until the app closes. */
   advice: Advice | null
   setAdvice: (a: Advice | null) => void

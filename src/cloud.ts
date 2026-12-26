@@ -1,7 +1,8 @@
 import { initializeApp } from 'firebase/app'
 import {
-  GoogleAuthProvider, createUserWithEmailAndPassword, getAuth, onAuthStateChanged, sendEmailVerification, sendPasswordResetEmail,
-  signInWithEmailAndPassword, signInWithPopup, signInWithRedirect, signOut, updateProfile, type User,
+  EmailAuthProvider, GoogleAuthProvider, TotpMultiFactorGenerator, createUserWithEmailAndPassword, getAuth, getMultiFactorResolver, getRedirectResult,
+  multiFactor, onAuthStateChanged, reauthenticateWithCredential, reauthenticateWithPopup, reload, sendEmailVerification, sendPasswordResetEmail,
+  signInWithEmailAndPassword, signInWithPopup, signInWithRedirect, signOut, updateProfile, type MultiFactorError, type MultiFactorResolver, type TotpSecret, type User,
 } from 'firebase/auth'
 import {
   clearIndexedDbPersistence, collection, doc, initializeFirestore, onSnapshot, persistentLocalCache,
@@ -21,10 +22,10 @@ const db = initializeFirestore(app, {
 
 export const onUser = (cb: (u: User | null) => void) => onAuthStateChanged(auth, cb)
 
-export interface Who { uid: string; name: string; email: string; verified: boolean }
+export interface Who { uid: string; name: string; email: string; verified: boolean; twoStep: boolean; hasPassword: boolean }
 export const who = (): Who | null => {
   const u = auth.currentUser
-  return u && { uid: u.uid, name: u.displayName ?? '', email: u.email ?? '', verified: u.emailVerified }
+  return u && { uid: u.uid, name: u.displayName ?? '', email: u.email ?? '', verified: u.emailVerified, twoStep: multiFactor(u).enrolledFactors.length > 0, hasPassword: u.providerData.some(p => p.providerId === 'password') }
 }
 export const signUp = async (name: string, email: string, pass: string, L: 0 | 1) => {
   auth.languageCode = L ? 'ar' : 'en'
@@ -33,6 +34,49 @@ export const signUp = async (name: string, email: string, pass: string, L: 0 | 1
   await Promise.allSettled([updateProfile(user, { displayName: name }), sendEmailVerification(user)])
 }
 export const signInEmail = (email: string, pass: string) => signInWithEmailAndPassword(auth, email, pass)
+
+// ---------- Two-step login ----------
+
+// Between the password and the code, Firebase has not signed the person in yet. This holds the half-finished sign-in.
+let waiting: MultiFactorResolver | null = null
+export const codeNeeded = () => !!waiting
+/** True when the sign-in now needs a code from the authenticator app. */
+export const askCode = (e: unknown) => {
+  if ((e as { code?: string }).code !== 'auth/multi-factor-auth-required') return false
+  waiting = getMultiFactorResolver(auth, e as MultiFactorError)
+  return true
+}
+export const finishSignIn = async (code: string) => {
+  const hint = waiting?.hints.find(h => h.factorId === TotpMultiFactorGenerator.FACTOR_ID)
+  if (!waiting || !hint) throw Object.assign(new Error('no factor'), { code: 'no-factor' })
+  await waiting.resolveSignIn(TotpMultiFactorGenerator.assertionForSignIn(hint.uid, code))
+  waiting = null
+}
+/** A Google sign-in that left the page comes back here. */
+export const returned = () => getRedirectResult(auth)
+
+/** Reads the account again, since the email is confirmed in another tab. */
+export const refreshUser = async () => { await reload(auth.currentUser!); await auth.currentUser!.getIdToken(true) }
+export const confirmMe = (pass?: string) => {
+  const u = auth.currentUser!
+  return pass == null ? reauthenticateWithPopup(u, new GoogleAuthProvider()) : reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email!, pass))
+}
+export const newSecret = async () => {
+  const u = auth.currentUser!
+  const secret = await TotpMultiFactorGenerator.generateSecret(await multiFactor(u).getSession())
+  // Built here because Firebase's own link leaves spaces unescaped, which some apps refuse.
+  const app = encodeURIComponent('My money')
+  const link = `otpauth://totp/${app}:${encodeURIComponent(u.email ?? 'account')}?secret=${secret.secretKey}&issuer=${app}&algorithm=${secret.hashingAlgorithm}&digits=${secret.codeLength}&period=${secret.codeIntervalSeconds}`
+  return { secret, key: secret.secretKey, link }
+}
+export const twoStepOn = (secret: TotpSecret, code: string) =>
+  multiFactor(auth.currentUser!).enroll(TotpMultiFactorGenerator.assertionForEnrollment(secret, code), 'Authenticator app')
+export const twoStepOff = async () => {
+  const m = multiFactor(auth.currentUser!)
+  for (const f of [...m.enrolledFactors]) await m.unenroll(f)
+}
+export const twoStepError = (e: unknown): Key => ((e as { code?: string }).code === 'auth/operation-not-allowed' ? 'e_mfaoff' : authError(e))
+
 export const resetPassword = async (email: string, L: 0 | 1) => {
   auth.languageCode = L ? 'ar' : 'en'
   await sendPasswordResetEmail(auth, email).catch(e => { if (e.code !== 'auth/user-not-found') throw e })
@@ -44,6 +88,10 @@ export const authError = (e: unknown): Key => {
     case 'auth/weak-password': case 'auth/password-does-not-meet-requirements': return 'e_weak'
     case 'auth/invalid-credential': case 'auth/wrong-password': case 'auth/user-not-found': return 'e_login'
     case 'auth/email-already-in-use': return 'e_used'
+    case 'auth/invalid-verification-code': case 'auth/missing-verification-code': return 'e_code'
+    case 'auth/requires-recent-login': case 'auth/user-token-expired': return 'e_old'
+    case 'auth/invalid-multi-factor-session': case 'auth/missing-multi-factor-session': case 'auth/code-expired': case 'auth/totp-challenge-timeout': return 'e_start'
+    case 'no-factor': return 'e_factor'
     case 'auth/too-many-requests': return 'e_many'
     case 'auth/network-request-failed': return 'e_net'
     case 'google-off': return 'e_google'

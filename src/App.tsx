@@ -70,9 +70,11 @@ function GuestOnly({ mode }: { mode: Mode }) {
   const s = use(SessionCtx)
   const next = useSearchParams()[0].get('next')
   const { t } = lang(s.L)
-  useEffect(() => { document.title = `${t(mode === 'reset' ? 'forgot' : mode)} · ${t('title')}` }, [mode, s.L])
+  useEffect(() => { document.title = `${t(mode === 'reset' ? 'forgot' : mode === 'code' ? 'enterc' : mode)} · ${t('title')}` }, [mode, s.L])
   if (!s.ready) return <Loading />
   if (s.who || !online) return <Navigate to={safeNext(next)} replace />
+  // Guard: the code page is only for a sign-in that is waiting for a code.
+  if (mode === 'code' && !s.cloud!.codeNeeded()) return <Navigate to={`/login${next ? `?next=${encodeURIComponent(next)}` : ''}`} replace />
   return <Page><Login key={mode} mode={mode} cloud={s.cloud!} L={s.L} setL={s.setL} onDone={s.refresh} /></Page>
 }
 
@@ -145,7 +147,7 @@ const Start = createContext<{ start: (ops: Op[]) => void; net: boolean; toast: T
 type OverState = { bg?: Location } | null
 
 function Records({ store, children }: { store: Store; children: ReactNode }) {
-  const { L, setL, who, cloud } = use(SessionCtx)
+  const { L, setL, who, cloud, refresh } = use(SessionCtx)
   const leave = cloud?.leave
   const [advice, setAdvice] = useState<Advice | null>(null)
   const [data, setData] = useState<Data | null>(null)
@@ -190,14 +192,14 @@ function Records({ store, children }: { store: Store; children: ReactNode }) {
     const bg = (loc.state as OverState)?.bg
     if (path) navigate(path, { state: { bg: bg ?? loc }, preventScrollReset: true })
     else if (bg) navigate(-1)
-    else navigate(modalAt(loc.pathname, loc.search, data ?? emptyData())?.parent ?? '/', { replace: true })
+    else navigate(modalAt(loc.pathname, loc.search, data ?? emptyData(), !!who)?.parent ?? '/', { replace: true })
   }
 
   const out = leave && <button className="justify-self-start" onClick={() => leave().catch(() => location.reload())}>{t('logout')}</button>
   if (failed) return <Page><p role="alert">{t('loaderr')}</p>{out}</Page>
   if (!data) return <Page><p className="soft">{t(net ? 'loading' : 'waitnet')}</p>{net && slow && <><p role="alert">{t('slow')}</p>{out}</>}</Page>
   return (
-    <AppCtx value={{ d: data, L, setL, now, save, open, go, leave, who, confirmAgain: cloud?.confirmAgain, advice, setAdvice }}>
+    <AppCtx value={{ d: data, L, setL, now, save, open, go, leave, who, cloud, refresh, advice, setAdvice }}>
       <Start value={{
         net, toast, hide: () => setToast(null),
         undo: () => { if (toast?.undo) store.apply(toast.undo).catch(() => show({ msg: 'saveerr' })); setToast(null) },
@@ -213,7 +215,7 @@ function Shell() {
   const { d, t, L, who, open } = useApp()
   const { net, toast, hide, undo } = use(Start)
   const loc = useLocation()
-  const modal = modalAt(loc.pathname, loc.search, d)
+  const modal = modalAt(loc.pathname, loc.search, d, !!who)
   const bg = (loc.state as OverState)?.bg
   // Behind a form: the screen it was opened from, or its usual screen when the address was opened directly.
   const screen = modal ? bg ?? { ...loc, pathname: modal.parent, search: '' } : loc
@@ -294,6 +296,7 @@ const router = createBrowserRouter([{
   children: [
     { path: '/login', element: <GuestOnly mode="signin" /> },
     { path: '/signup', element: <GuestOnly mode="signup" /> },
+    { path: '/verify', element: <GuestOnly mode="code" /> },
     { path: '/forgot', element: <GuestOnly mode="reset" /> },
     { element: <RequireAuth />, children: [
       { path: '/welcome', element: <Welcome /> },
