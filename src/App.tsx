@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Plan } from './advice'
+import type { Advice } from './ai'
+import type { Who } from './cloud'
 import { AppCtx, lang, useApp, type Ctx, type Modal, type Tab, type Trx } from './ctx'
 import { firebaseConfig } from './firebase.config'
 import { Dialog, InitFields, ModalBody, readInit } from './forms'
 import type { Key } from './i18n'
+import { hasLock, unlock } from './lock'
+import { Login } from './login'
 import { defaultCats, inverse, today, type Period } from './logic'
 import { localStore, type Store } from './store'
 import { emptyData, type Acc, type Data, type Op } from './types'
@@ -27,6 +32,7 @@ export function App() {
   const [store, setStore] = useState<Store | null>(() => (online ? null : localStore()))
   const [cloud, setCloud] = useState<typeof import('./cloud') | null>(null)
   const [signedOut, setSignedOut] = useState(false)
+  const [who, setWho] = useState<Who | null>(null)
   const [err, setErr] = useState<Key | null>(null)
   const { t } = lang(L)
 
@@ -42,26 +48,60 @@ export function App() {
     import('./cloud').then(c => {
       if (!live) return
       setCloud(c)
-      off = c.onUser(u => { setSignedOut(!u); setStore(u ? c.cloudStore(u.uid) : null) })
+      off = c.onUser(u => { setSignedOut(!u); setWho(c.who()); setStore(u ? c.cloudStore(u.uid) : null) })
     }, () => setErr('loginerr'))
     return () => { live = false; off() }
   }, [])
 
-  if (store) return <Records store={store} L={L} setL={setLang} leave={cloud?.leave} />
+  if (store && who && cloud) return (
+    <Locked key={who.uid} uid={who.uid} L={L} leave={cloud.leave}>
+      <Records store={store} L={L} setL={setLang} leave={cloud.leave} who={who} confirmAgain={cloud.confirmAgain} />
+    </Locked>
+  )
+  if (store) return <Records store={store} L={L} setL={setLang} who={null} />
   return (
     <Page>
-      {signedOut && cloud ? <>
-        <h1 className="font-num text-5xl leading-tight font-semibold">{t('title')}</h1>
-        <p>{t('loginp')}</p>
-        <button className="main" onClick={() => { setErr(null); cloud.signIn().catch(() => setErr('loginerr')) }}>{t('login')}</button>
-        <button className="link justify-self-start" onClick={() => setLang(L ? 0 : 1)}>{L ? 'English' : 'عربي'}</button>
-      </> : !err && <p className="soft">{t('loading')}</p>}
+      {signedOut && cloud ? <Login cloud={cloud} L={L} setL={setLang} onDone={() => setWho(cloud.who())} /> : !err && <p className="soft">{t('loading')}</p>}
       <p className="err" role="alert">{err && t(err)}</p>
     </Page>
   )
 }
 
-function Records({ store, L, setL, leave }: { store: Store; L: 0 | 1; setL: (l: 0 | 1) => void; leave?: () => Promise<void> }) {
+/** Covers the app until the device confirms its owner, when the lock is on. */
+function Locked({ uid, L, leave, children }: { uid: string; L: 0 | 1; leave: () => Promise<void>; children: ReactNode }) {
+  const { t } = lang(L)
+  const [shut, setShut] = useState(() => hasLock(uid))
+  const [opened, setOpened] = useState(!shut)
+  const [msg, setMsg] = useState<Key | null>(null)
+  useEffect(() => {
+    let away = 0
+    const f = () => {
+      if (document.hidden) away = Date.now()
+      else if (away && Date.now() - away > 60_000 && hasLock(uid)) setShut(true)
+    }
+    document.addEventListener('visibilitychange', f)
+    return () => document.removeEventListener('visibilitychange', f)
+  }, [uid])
+  const open = async () => {
+    setMsg(null)
+    if (await unlock(uid).catch(() => false)) { setShut(false); setOpened(true) } else setMsg('lockerr')
+  }
+  return (
+    <>
+      {shut && <Page>
+        <h1 className="font-num text-5xl leading-tight font-semibold">{t('locked')}</h1>
+        <button className="main" onClick={open}>{t('unlock')}</button>
+        <p className="err" role="alert">{msg && t(msg)}</p>
+        <button className="link justify-self-start" onClick={() => leave().catch(() => setMsg('unsynced'))}>{t('logout')}</button>
+      </Page>}
+      {/* Kept while covered, so a half-typed form is still there after unlocking. */}
+      {opened && <div className={shut ? 'hidden' : 'contents'}>{children}</div>}
+    </>
+  )
+}
+
+function Records({ store, L, setL, leave, who, confirmAgain }: { store: Store; L: 0 | 1; setL: (l: 0 | 1) => void } & Pick<Ctx, 'leave' | 'who' | 'confirmAgain'>) {
+  const [advice, setAdvice] = useState<Advice | null>(null)
   const [data, setData] = useState<Data | null>(null)
   const [failed, setFailed] = useState(false)
   const [net, setNet] = useState(navigator.onLine)
@@ -93,7 +133,7 @@ function Records({ store, L, setL, leave }: { store: Store; L: 0 | 1; setL: (l: 
   const go = (n: Tab, f: Partial<Trx> = {}) => {
     setTab(n); setToast(null); setTrx({ year: now.slice(0, 4), month: null, kind: 'all', q: '', ...f }); scrollTo(0, 0)
   }
-  const ctx: Ctx = { d: data ?? emptyData(), L, setL, now, save, open, go, leave }
+  const ctx: Ctx = { d: data ?? emptyData(), L, setL, now, save, open, go, leave, who, confirmAgain, advice, setAdvice }
 
   if (failed) return <Page><p role="alert">{t('loaderr')}</p></Page>
   if (!data) return <Page><p className="soft">{t(net ? 'loading' : 'waitnet')}</p></Page>
@@ -101,7 +141,7 @@ function Records({ store, L, setL, leave }: { store: Store; L: 0 | 1; setL: (l: 
   return (
     <AppCtx value={ctx}>
       <header className="top"><div className="row">
-        <div><h1>{t('title')}</h1><p className="soft">{t(!online ? 'local' : net ? 'synced' : 'offline')}</p></div>
+        <div><h1 className="break-words">{who?.name ? `${t('hello')}${L ? '،' : ','} ${who.name}` : t('title')}</h1><p className="soft">{t(!online ? 'local' : net ? 'synced' : 'offline')}</p></div>
         <button className="icon flex-none" aria-label={t('settings')} onClick={() => open({ k: 'settings' })}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
         </button>
@@ -113,10 +153,11 @@ function Records({ store, L, setL, leave }: { store: Store; L: 0 | 1; setL: (l: 
         {tab === 'debts' && <Debts />}
         {tab === 'exp' && <Expenses />}
         {tab === 'own' && <Own />}
+        {tab === 'plan' && <Plan />}
       </main>
       <nav><div>
         {(Object.keys(ICONS) as (keyof typeof ICONS)[]).map(k => (
-          <button key={k} aria-current={tab === k || (tab === 'own' && k === 'home') ? 'page' : undefined} onClick={() => go(k)}>
+          <button key={k} aria-current={tab === k || ((tab === 'own' || tab === 'plan') && k === 'home') ? 'page' : undefined} onClick={() => go(k)}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[k]} /></svg>{t(k)}
           </button>
         ))}

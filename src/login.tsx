@@ -1,0 +1,64 @@
+import { useState, type FormEvent } from 'react'
+import { lang } from './ctx'
+import type { Key } from './i18n'
+
+type Cloud = typeof import('./cloud')
+type Mode = 'signin' | 'signup' | 'reset'
+
+export function Login({ cloud, L, setL, onDone }: { cloud: Cloud; L: 0 | 1; setL: (l: 0 | 1) => void; onDone: () => void }) {
+  const { t } = lang(L)
+  const [mode, setMode] = useState<Mode>('signin')
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [pass, setPass] = useState('')
+  const [shown, setShown] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<Key | null>(null)
+  const [sent, setSent] = useState(false)
+  const to = (m: Mode) => { setMode(m); setErr(null); setSent(false); setPass('') }
+  const run = async (f: () => Promise<unknown>) => {
+    setBusy(true); setErr(null)
+    try { await f(); onDone() } catch (e) { setErr(cloud.authError(e)) } finally { setBusy(false) }
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const m = email.trim()
+    if (mode === 'signup' && !name.trim()) return setErr('badname')
+    if (!/^\S+@\S+\.\S+$/.test(m)) return setErr('e_email')
+    if (mode === 'signup' && pass.length < 8) return setErr('e_weak')
+    if (mode === 'signin' && !pass) return setErr('e_login')
+    void run(async () => {
+      if (mode === 'reset') { await cloud.resetPassword(m, L); setSent(true) }
+      else if (mode === 'signup') await cloud.signUp(name.trim(), m, pass, L)
+      else await cloud.signInEmail(m, pass)
+    })
+  }
+  return (
+    <>
+      <h1 className="font-num text-5xl leading-tight font-semibold">{t('title')}</h1>
+      <p>{t('loginp')}</p>
+      {mode !== 'reset' && <div className="seg">{(['signin', 'signup'] as const).map(m => <button key={m} type="button" aria-pressed={m === mode} onClick={() => to(m)}>{t(m)}</button>)}</div>}
+      <form noValidate className="grid gap-3.5" onSubmit={submit}>
+        {mode === 'signup' && <label>{t('yourname')}<input id="name" className="bg-panel" autoComplete="name" maxLength={60} value={name} onChange={e => setName(e.target.value)} /></label>}
+        <label>{t('email')}<input id="email" className="bg-panel" type="email" autoComplete="email" dir="ltr" value={email} onChange={e => setEmail(e.target.value)} /></label>
+        {mode !== 'reset' && (
+          <div className="flex items-end gap-2">
+            <label className="flex-1">{t(mode === 'signup' ? 'pass8' : 'pass')}<input id="password" className="bg-panel" type={shown ? 'text' : 'password'} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} dir="ltr" value={pass} onChange={e => setPass(e.target.value)} /></label>
+            <button type="button" className="min-h-[46px]" aria-pressed={shown} onClick={() => setShown(!shown)}>{t(shown ? 'hidep' : 'showp')}</button>
+          </div>
+        )}
+        <p className="err" role="alert">{err && t(err)}</p>
+        {sent && <p role="status">{t('sent')}</p>}
+        <button className="main disabled:opacity-40" disabled={busy}>{t(mode === 'reset' ? 'sendlink' : mode)}</button>
+      </form>
+      {mode === 'reset'
+        ? <button className="link justify-self-start" onClick={() => to('signin')}>{t('backin')}</button>
+        : <>
+            {mode === 'signin' && <button className="link justify-self-start" onClick={() => to('reset')}>{t('forgot')}</button>}
+            <p className="soft text-center">{t('or')}</p>
+            <button disabled={busy} onClick={() => run(cloud.signIn)}>{t('login')}</button>
+          </>}
+      <button className="link justify-self-start" onClick={() => setL(L ? 0 : 1)}>{L ? 'English' : 'عربي'}</button>
+    </>
+  )
+}

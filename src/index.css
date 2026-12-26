@@ -57,4 +57,7 @@ label{display:grid;gap:4px;font-size:14px;color:var(--soft)}input,select{width:1
 details{margin-top:12px}summary{min-height:44px;padding:10px 0;color:var(--rose);cursor:pointer}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:start;padding:7px 0;border-bottom:1px solid var(--line);font-weight:400}
 .top{padding-top:max(14px,env(safe-area-inset-top,0px))}
 .icon{width:44px;padding:10px}.icon svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.row>.num{flex:none}
+.key.now i{background:var(--soft)!important;height:4px;vertical-align:middle}.key.now span:first-child i{background:var(--dusk)!important;height:10px}
+.prev .meter{height:4px;margin-top:2px}.prev .meter i{background:var(--soft)}
 }

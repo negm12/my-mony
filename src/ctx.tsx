@@ -1,12 +1,14 @@
 import { createContext, use, type ReactNode } from 'react'
 import { T, type Key } from './i18n'
 import { formatMoney, toDate } from './logic'
+import type { Advice } from './ai'
+import type { Who } from './cloud'
 import type { Data, Debt, Fixed, Cat, Asset, Name, Op, Tx } from './types'
 
-export type Tab = 'home' | 'trx' | 'reports' | 'debts' | 'exp' | 'own'
+export type Tab = 'home' | 'trx' | 'reports' | 'debts' | 'exp' | 'own' | 'plan'
 export type Modal =
   | { k: 'tx'; tx?: Partial<Tx> } | { k: 'debtTx'; tx: Tx } | { k: 'debt' } | { k: 'pay'; debt: Debt }
-  | { k: 'cat'; cat?: Cat } | { k: 'fixed'; fixed?: Fixed } | { k: 'asset'; asset?: Asset } | { k: 'check' } | { k: 'settings' }
+  | { k: 'cat'; cat?: Cat } | { k: 'fixed'; fixed?: Fixed } | { k: 'asset'; asset?: Asset } | { k: 'check' } | { k: 'settings' } | { k: 'goal' }
 
 export interface Trx { year: string; month: string | null; kind: 'all' | 'out' | 'in' | 'debts'; q: string }
 export interface Ctx {
@@ -18,6 +20,12 @@ export interface Ctx {
   open: (m: Modal | null) => void
   go: (t: Tab, trx?: Partial<Trx>) => void
   leave?: () => Promise<void>
+  /** The signed-in person, or null when saving only in this browser. */
+  who: Who | null
+  confirmAgain?: () => Promise<void>
+  /** The last AI answer, kept until the app closes. */
+  advice: Advice | null
+  setAdvice: (a: Advice | null) => void
 }
 export const AppCtx = createContext<Ctx>(null!)
 

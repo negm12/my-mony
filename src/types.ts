@@ -23,7 +23,7 @@ export interface Debt { id: string; dir: 'owe' | 'owed'; who: string; due: strin
 export interface Fixed { id: string; name: Name; amt: number; cat: string; acc: Acc; day: number }
 export interface Cat { id: string; name: Name; budget: number; ord: number; off?: boolean }
 export interface Asset { id: string; name: Name; val: number }
-export interface Meta { id: 'meta'; init: Record<Acc, number> }
+export interface Meta { id: 'meta'; init: Record<Acc, number>; goal?: number }
 
 export interface Data { tx: Tx[]; debts: Debt[]; fixed: Fixed[]; cats: Cat[]; assets: Asset[]; meta: Meta | null }
 export const LISTS = ['tx', 'debts', 'fixed', 'cats', 'assets'] as const

@@ -54,3 +54,28 @@ describe('changes', () => {
     expect(g.readBackup('{}')).toBeNull(); expect(g.readBackup('nope')).toBeNull()
   })
 })
+
+describe('advice', () => {
+  const now = '2026-12-10'
+  const old = [tx({ type: 'in', cat: 'salary', amt: 9000_00, date: '2026-11-01' }), tx({ type: 'in', cat: 'extra', amt: 2000_00, date: '2026-11-20' }), tx({ amt: 1000_00, date: '2026-11-05' }), tx({ amt: 7000_00, cat: 'shop', date: '2026-11-25' })]
+  it('explains a shortfall by what changed from the same days before', () => {
+    const e = g.explain(data({ tx: [...old, tx({ type: 'in', cat: 'salary', amt: 4000_00, date: '2026-12-01' }), tx({ amt: 6000_00, date: '2026-12-05' })] }), 'mon', now, now)
+    expect(e.net).toBe(-2000_00)
+    expect(e.reasons.map(r => [r.k, r.cat, r.v])).toEqual([['incDown', undefined, 5000_00], ['catUp', 'food', 5000_00]])
+    expect(e.later).toBe(2000_00) // extra work arrived on the 20th last month
+  })
+  it('explains savings', () => {
+    const e = g.explain(data({ tx: [...old, tx({ type: 'in', cat: 'salary', amt: 9500_00, date: '2026-12-01' }), tx({ amt: 200_00, date: '2026-12-05' })] }), 'mon', now, now)
+    expect(e.reasons.map(r => [r.k, r.v])).toEqual([['catDown', 800_00], ['incUp', 500_00]])
+  })
+  it('without earlier records, names the biggest expenses', () => {
+    const e = g.explain(data({ tx: [tx({ amt: 300_00 }), tx({ amt: 100_00, cat: 'bills' })] }), 'mon', now, now)
+    expect(e.reasons.map(r => [r.k, r.cat, r.share])).toEqual([['share', 'food', 0.75], ['share', 'bills', 0.25]])
+  })
+  it('sends the AI no people, notes or places', () => {
+    const d = data({ cats: g.defaultCats(), debts: [{ id: 'a', dir: 'owe', who: 'Ahmed', due: '' }], tx: [tx({ note: 'secret note' }), tx({ type: 'in', cat: 'debt', did: 'a', role: 'open', amt: 50_00 })] })
+    const s = JSON.stringify(g.aiSummary(d, now, x => x))
+    for (const w of ['Ahmed', 'secret', 'cash', 'bank']) expect(s).not.toContain(w)
+    expect(s).toContain('"iOwe":50')
+  })
+})

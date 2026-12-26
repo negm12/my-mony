@@ -2,7 +2,7 @@
 
 A private money tracker for phone and computer: balance, transactions, debts, budgets, fixed expenses and reports, in English and Arabic.
 
-React, TypeScript, Vite, Tailwind CSS, Firebase (Google login, Firestore, Hosting), installable as a PWA.
+React, TypeScript, Vite, Tailwind CSS, Firebase (email and Google login, Firestore, Hosting), installable as a PWA.
 
 ## 1. Try it on your computer
 
@@ -20,7 +20,7 @@ Open the link it prints. Until step 2 is done, records are saved only in that br
 In https://console.firebase.google.com:
 
 1. Create a project. Google Analytics is not needed.
-2. Authentication: get started, then enable **Google** as a sign-in method.
+2. Authentication: get started, then enable **Email/Password** and **Google** as sign-in methods.
 3. Firestore Database: create a database in **production mode**. Choose a location near you; it cannot be changed later.
 4. Project settings, Your apps: add a **Web** app and copy the `firebaseConfig` values.
 5. Paste them into `src/firebase.config.ts`.
@@ -45,11 +45,27 @@ Open `https://YOUR_PROJECT_ID.firebaseapp.com`.
 
 Use the `firebaseapp.com` link, because Google login works most reliably there.
 
+To open the app with your fingerprint or face, sign in, then open Settings and turn on **Fingerprint or face lock**. Do this on each device.
+
 If you recorded anything in step 1, use Settings, **Download backup** there and **Restore from file** in the published app.
+
+## 5. Turn on AI analysis (optional)
+
+Everything else works without this step.
+
+1. Firebase console, **AI Services**, **AI Logic**: get started and choose **Gemini Developer API**, which works on the no-cost plan. Do not copy its Gemini key into this project.
+2. Firebase console, **App Check**: register the web app with **reCAPTCHA Enterprise**. Allow only your `firebaseapp.com` and `web.app` domains, not localhost. Firebase requires App Check for AI.
+3. Put the reCAPTCHA site key in `appCheckSiteKey` in `src/firebase.config.ts`, then publish again.
+4. To test on localhost, copy the debug token that the browser console prints and add it in App Check, **Manage debug tokens**. Keep that token private.
+
+If Google retires the model, change `aiModel` in the same file.
+
+The app sends only totals, after you agree on the screen: monthly income and spending by type, budgets, total balance, total debts and your goal. On the free plan, Google may use what is sent to improve its products and people may review it.
 
 ## Good to know
 
 - `npm test` checks the money calculations.
 - Amounts are stored as whole piastres, so totals are exact.
 - Anyone with the link can sign in, but each person sees only their own records.
+- The fingerprint lock hides the app on that device. Your account password or Google login is what protects the records online.
 - `src/logic.ts` has the calculations, `src/views.tsx` the screens, `src/forms.tsx` the forms, `src/i18n.ts` every text.

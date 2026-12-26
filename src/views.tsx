@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { TopExpenses, Why } from './advice'
 import { M, Meter, Nothing, S, Seg, TxRow, useApp, type Trx } from './ctx'
 import type { Key } from './i18n'
 import * as g from './logic'
@@ -84,6 +85,8 @@ export function Home({ openReport }: { openReport: (p: Period) => void }) {
           <button onClick={() => open({ k: 'check' })}>{t('check')}</button>
         </div>
       )}
+      <div className="two"><TopExpenses /><Why per="mon" at={now} /></div>
+      {d.tx.length > 0 && <button className="main mt-6" onClick={() => go('plan')}>{t('planb')}</button>}
       {next.length > 0 && (
         <section>
           <h2>{t('up')}</h2>
@@ -193,11 +196,8 @@ export function Reports({ per, setPer }: { per: Period; setPer: (p: Period) => v
   const days = Math.max(1, g.daysBetween(first > start ? first : start, end) + 1)
   const biggest = g.spending(l).sort((a, b) => b.amt - a.amt)[0]
   const small = g.spending(l).filter(x => x.amt < 100_00)
-  // Compare with the same number of days of the period before.
-  const prevStart = g.periodStart(per, g.shift(per, at, -1))
-  const cut = g.plus(prevStart, g.daysBetween(start, end))
-  const before = g.total(g.inPeriod(d.tx, per, prevStart).filter(x => !isNow || x.date <= cut), 'out')
-  const change = before && first <= prevStart ? Math.round((out / before - 1) * 100) : null
+  const prev = g.compare(d, per, at, now).prev, before = prev ? g.total(prev, 'out') : 0
+  const change = before ? Math.round((out / before - 1) * 100) : null
   const step = (n: number) => { setAt(g.shift(per, at, n)); setPick(null) }
   const label = fd(at, per === 'day' ? { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' } : per === 'mon' ? { month: 'long', year: 'numeric' } : { year: 'numeric' })
   return (
@@ -233,6 +233,7 @@ export function Reports({ per, setPer }: { per: Period; setPer: (p: Period) => v
           <table><tbody>{bars.map(b => <tr key={b.date}><td>{b.name}</td>{duo && <td><S n={b.inc} k="in" /></td>}<td><S n={b.out} k="out" /></td></tr>)}</tbody></table>
         </details>
       </section>
+      {per !== 'day' && <Why per={per} at={at} />}
       <div className="two">
         <section>
           <h2>{t('bycat')}</h2>

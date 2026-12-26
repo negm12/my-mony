@@ -9,3 +9,7 @@ export const firebaseConfig = {
   messagingSenderId: '',
   appId: '',
 }
+
+// For AI analysis only (README, step 5). The site key is public too.
+export const appCheckSiteKey = ''
+export const aiModel = 'gemini-3.8-flash'

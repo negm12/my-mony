@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { M, Seg, useApp, type Modal } from './ctx'
 import type { Key } from './i18n'
+import { addLock, hasLock, lockSupported, removeLock } from './lock'
 import * as g from './logic'
 import type { Acc, Cat, Fixed, Name, Op, Tx, TxType } from './types'
 
@@ -274,7 +275,7 @@ export const readInit = (v: Record<Acc, string>) => {
 }
 
 function Settings() {
-  const { d, t, L, setL, save, open, leave } = useApp()
+  const { d, t, L, setL, save, open, leave, who } = useApp()
   const [init, setInit] = useState(() => Object.fromEntries(g.ACCS.map(a => [a, str(d.meta!.init[a])])) as Record<Acc, string>)
   const [msg, setMsg] = useState<Key | null>(null)
   const [busy, setBusy] = useState(false)
@@ -291,7 +292,7 @@ function Settings() {
   }
   return (
     <>
-      <Form title={t('settings')} submit={() => { const v = readInit(init); if (!v) return 'badnum'; save([{ c: 'meta', id: 'meta', v: { id: 'meta', init: v } }]) }}>
+      <Form title={t('settings')} submit={() => { const v = readInit(init); if (!v) return 'badnum'; save([{ c: 'meta', id: 'meta', v: { ...d.meta!, init: v } }]) }}>
         <Seg v={L ? 'ar' : 'en'} items={[['en', 'English'], ['ar', 'عربي']]} on={k => setL(k === 'ar' ? 1 : 0)} />
         <h2 className="mt-2">{t('initial')}</h2>
         <p className="soft">{t('initn')}</p>
@@ -303,10 +304,47 @@ function Settings() {
         <button onClick={download}>{t('export')}</button>
         <label className="relative flex! min-h-11 cursor-pointer items-center rounded-xl bg-ground px-4 text-base! text-white! focus-within:outline-2 focus-within:outline-rose">{t('import')}<input type="file" accept=".json,application/json" className="absolute inset-0 cursor-pointer opacity-0" onChange={e => { void restore(e.target.files?.[0]); e.target.value = '' }} /></label>
       </div>
+      {who && <Account />}
       {leave && <button className="mt-6" disabled={busy} onClick={() => { setBusy(true); leave().catch(() => { setMsg('unsynced'); setBusy(false) }) }}>{t('logout')}</button>}
       <p className="err mt-2" role="alert">{msg && t(msg)}</p>
     </>
   )
+}
+
+function Account() {
+  const { t, who, confirmAgain } = useApp()
+  const [can, setCan] = useState<boolean | null>(null)
+  const [on, setOn] = useState(() => hasLock(who!.uid))
+  const [msg, setMsg] = useState<Key | null>(null)
+  useEffect(() => { void lockSupported().then(setCan) }, [])
+  const flip = async () => {
+    setMsg(null)
+    if (on) { removeLock(who!.uid); return setOn(false) }
+    try { await addLock(who!.uid, who!.email || who!.name || 'My money'); setOn(true) } catch { setMsg('lockerr') }
+  }
+  return (
+    <>
+      <h2 className="mt-8">{t('account')}</h2>
+      <p className="mt-2 break-words">{who!.name}<span className="soft block">{who!.email}</span></p>
+      {!who!.verified && who!.email && <div className="row mt-2"><p className="soft">{t('unver')}</p><button className="flex-none" onClick={() => confirmAgain?.().then(() => setMsg('resent'), () => setMsg('e_many'))}>{t('resend')}</button></div>}
+      <div className="row mt-5">
+        <div><b className="font-semibold">{t('lock')}</b><p className="soft">{t(can === false && !on ? 'lockno' : 'lockp')}</p></div>
+        {(can || on) && <button className="flex-none" aria-pressed={on} onClick={flip}>{t(on ? 'lockoff' : 'lockon')}</button>}
+      </div>
+      <p className="err" role="status">{msg && t(msg)}</p>
+    </>
+  )
+}
+
+function GoalForm() {
+  const { d, t, save } = useApp()
+  const [amt, setAmt] = useState(str(d.meta!.goal))
+  const submit = () => {
+    const goal = amt.trim() ? g.parseMoney(amt) : 0
+    if (isNaN(goal)) return 'badnum'
+    save([{ c: 'meta', id: 'meta', v: { ...d.meta!, goal } }])
+  }
+  return <Form title={t('goal')} submit={submit}><Amount label="goalo" v={amt} on={setAmt} focus /></Form>
 }
 
 export function ModalBody({ m }: { m: Modal }) {
@@ -320,5 +358,6 @@ export function ModalBody({ m }: { m: Modal }) {
     case 'asset': return <AssetForm asset={m.asset} />
     case 'check': return <CheckForm />
     case 'settings': return <Settings />
+    case 'goal': return <GoalForm />
   }
 }

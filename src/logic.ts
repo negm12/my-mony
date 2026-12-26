@@ -58,6 +58,91 @@ export const byCat = (l: Tx[]) => {
   for (const x of spending(l)) o[x.cat] = (o[x.cat] ?? 0) + x.amt
   return o
 }
+/** This period, and the same number of days of the one before (null when there are no records from then). */
+export const compare = (d: Data, p: Period, at: string, now: string) => {
+  const isNow = samePeriod(p, at, now)
+  const start = periodStart(p, at), end = isNow ? now : plus(shift(p, at, 1), -1)
+  const prevStart = periodStart(p, shift(p, at, -1))
+  const cut = plus(prevStart, daysBetween(start, end))
+  const first = d.tx.reduce((a, x) => (x.date < a ? x.date : a), now)
+  const prevAll = inPeriod(d.tx, p, prevStart)
+  return { cur: inPeriod(d.tx, p, at), prev: first <= prevStart ? prevAll.filter(x => !isNow || x.date <= cut) : null, prevAll, isNow }
+}
+
+/** Categories by spending, each with its share and its change from the period before. */
+export const ranking = (d: Data, p: Period, at: string, now: string) => {
+  const c = compare(d, p, at, now)
+  const a = byCat(c.cur), b = c.prev ? byCat(c.prev) : null
+  const all = total(c.cur, 'out')
+  return [...new Set([...Object.keys(a), ...Object.keys(b ?? {})])]
+    .map(cat => ({ cat, v: a[cat] ?? 0, before: b ? b[cat] ?? 0 : null, share: all ? (a[cat] ?? 0) / all : 0 }))
+    .sort((x, y) => y.v - x.v || (y.before ?? 0) - (x.before ?? 0))
+}
+
+export type Reason = { k: 'incUp' | 'incDown' | 'catUp' | 'catDown' | 'share'; cat?: string; v: number; share?: number }
+const SMALL = 20_00 // changes under 20 EGP are noise
+/** Why this period ends short (net < 0) or with savings (net > 0). */
+export const explain = (d: Data, p: Period, at: string, now: string) => {
+  const c = compare(d, p, at, now)
+  const inc = total(c.cur, 'in'), out = total(c.cur, 'out'), net = inc - out
+  const rank = ranking(d, p, at, now)
+  const reasons: Reason[] = []
+  if (c.prev) {
+    const was = total(c.prev, 'in')
+    if (net < 0 && was - inc >= SMALL) reasons.push({ k: 'incDown', v: was - inc })
+    if (net > 0 && inc - was >= SMALL) reasons.push({ k: 'incUp', v: inc - was })
+    for (const r of rank) {
+      const more = r.v - r.before!
+      if (net < 0 && more >= SMALL) reasons.push({ k: 'catUp', cat: r.cat, v: more })
+      if (net > 0 && -more >= SMALL) reasons.push({ k: 'catDown', cat: r.cat, v: -more })
+    }
+    reasons.sort((a, b) => b.v - a.v).splice(3)
+  }
+  // With nothing to compare, the biggest expenses are the explanation.
+  if (net < 0) for (const r of rank) if (reasons.length < 3 && r.v > 0 && !reasons.some(x => x.cat === r.cat)) reasons.push({ k: 'share', cat: r.cat, v: r.v, share: r.share })
+  // Income that came later in the month last time has probably not arrived yet.
+  const usual = total(c.prevAll, 'in')
+  const later = c.isNow && c.prev && net < 0 ? Math.max(0, Math.min(usual - total(c.prev, 'in'), usual - inc)) : 0
+  const debts = sum(c.cur.filter(x => x.cat === 'debt' && x.type === 'out' && x.role === 'pay').map(x => x.amt))
+  return { inc, out, net, reasons, later, debts }
+}
+
+export type Tip = { k: 'missing' | 'over' | 'back' | 'small' | 'late' | 'nobudget'; cat?: string; v: number }
+/** Practical steps from this month's records, biggest first. No AI involved. */
+export const tips = (d: Data, now: string): Tip[] => {
+  const cur = inPeriod(d.tx, 'mon', now), by = byCat(cur), out: Tip[] = []
+  if (by.missing) out.push({ k: 'missing', v: by.missing })
+  const fixed = new Set(d.fixed.map(f => f.cat))
+  for (const r of ranking(d, 'mon', now, now)) {
+    const c = d.cats.find(x => x.id === r.cat)
+    if (!c) continue
+    if (c.budget && r.v - c.budget >= SMALL) out.push({ k: 'over', cat: r.cat, v: r.v - c.budget })
+    else if (r.before != null && !fixed.has(r.cat) && r.v - r.before >= SMALL) out.push({ k: 'back', cat: r.cat, v: r.v - r.before })
+  }
+  const small = sum(spending(cur).filter(x => x.amt < 100_00).map(x => x.amt))
+  if (small >= 300_00) out.push({ k: 'small', v: Math.round(small / 3 / 100) * 100 })
+  const late = sum(d.debts.filter(b => b.dir === 'owe' && b.due && b.due < now).map(b => debtLeft(d, b)))
+  if (late) out.push({ k: 'late', v: late })
+  out.sort((a, b) => b.v - a.v)
+  if (cur.length && !d.cats.some(c => c.budget && !c.off)) out.push({ k: 'nobudget', v: 0 })
+  return out.slice(0, 5)
+}
+
+/** The only figures the AI receives: totals. No people, notes, places or single transactions. */
+export const aiSummary = (d: Data, now: string, name: (id: string) => string) => {
+  const egp = (n: number) => Math.round(n / 100)
+  const months = Array.from({ length: 6 }, (_, k) => shift('mon', now, k - 5)).map(m => {
+    const l = inPeriod(d.tx, 'mon', m)
+    return { month: m.slice(0, 7), income: egp(total(l, 'in')), spent: egp(total(l, 'out')), byType: Object.fromEntries(Object.entries(byCat(l)).map(([c, v]) => [name(c), egp(v)])) }
+  }).filter(m => m.income || m.spent)
+  return {
+    currency: 'EGP', today: now, daysLeftInMonth: daysInMonth(now) - toDate(now).getDate(), balance: egp(balance(d)), months,
+    monthlyBudgets: Object.fromEntries(d.cats.filter(c => c.budget && !c.off).map(c => [name(c.id), egp(c.budget)])),
+    fixedMonthlyTotal: egp(sum(d.fixed.map(f => f.amt))), iOwe: egp(debtSum(d, 'owe')), owedToMe: egp(debtSum(d, 'owed')),
+    monthlySavingGoal: egp(d.meta?.goal ?? 0),
+  }
+}
+
 export const newest = (l: Tx[]) => [...l].sort((a, b) => b.date.localeCompare(a.date) || b.at - a.at)
 
 export const debtTx = (d: Data, id: string, role?: 'open' | 'pay') => d.tx.filter(x => x.did === id && (!role || x.role === role))
