@@ -64,7 +64,7 @@ The app sends only totals, after you agree on the screen: monthly income and spe
 
 ## Plans
 
-Everyone gets all features free for 61 days. After that the account is read only until it has a plan: records can be opened, searched and downloaded, not added or changed. `firestore.rules` enforces this, and `npm run test:rules` checks it (needs Java 21).
+Everyone gets all features free for 61 days. After that the account is read only until it has a plan: records can be opened, searched and downloaded, not added or changed. `firestore.rules` enforces this, and `npm run test:rules` checks it (needs Java 25).
 
 Prices are in `src/money.ts`: 20 EGP a month or 170 EGP a year; 1 USD or 10 USD for every other currency. Online payment is not connected yet. To give an account paid time by hand, run in Google Cloud Shell:
 
