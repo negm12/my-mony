@@ -1,12 +1,36 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Each signed-in person can reach only their own records.
+    function owner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    // Two free months from the first visit, then a paid plan. TRIAL_DAYS in src/money.ts must match.
+    // Accounts from before plans existed have no access record until the app is updated: allowed until February 2027.
+    function active(uid) {
+      let path = /databases/$(database)/documents/access/$(uid);
+      return exists(path)
+        ? get(path).data.get('paidUntil', timestamp.value(0)) > request.time
+          || get(path).data.get('start', timestamp.value(0)) + duration.value(61, 'd') > request.time
+        : request.time < timestamp.date(2027, 2, 1);
+    }
+
+    // Each signed-in person can reach only their own records. Without a plan they can read but not change them.
     match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read: if owner(uid);
+      allow write: if owner(uid) && active(uid);
       match /{document=**} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
+        allow read: if owner(uid);
+        allow write: if owner(uid) && active(uid);
       }
+    }
+
+    // When the free period began. The app may write it once, with the server's own time.
+    // paidUntil is written only from outside the app, never by the person.
+    match /access/{uid} {
+      allow get: if owner(uid);
+      allow create: if owner(uid)
+        && request.resource.data.keys().hasOnly(['start'])
+        && request.resource.data.start == request.time;
     }
     // Everything else is denied by default.
   }

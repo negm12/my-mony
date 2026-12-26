@@ -26,6 +26,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - uses: actions/setup-java@v6 # the Firestore emulator needs it
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Test the database rules
+        run: npm run test:rules
       - run: npm run build # checks the types, then builds dist
       # The same files are put in the container and published, so what was tested is what ships.
       - uses: actions/upload-artifact@v7

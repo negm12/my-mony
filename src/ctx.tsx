@@ -3,6 +3,7 @@ import { T, type Key } from './i18n'
 import { formatMoney, toDate } from './logic'
 import type { Advice } from './ai'
 import type { Who } from './cloud'
+import { CURRENCIES, currency, type Plan } from './money'
 import type { Data, Name, Op, Tx } from './types'
 import type { Query, Tab } from './url'
 
@@ -11,6 +12,7 @@ export interface Ctx {
   L: 0 | 1
   setL: (l: 0 | 1) => void
   now: string
+  plan: Plan
   save: (ops: Op[], msg?: Key) => void
   /** Opens a form at its own address, over the current screen. null closes it. */
   open: (path: string | null) => void
@@ -29,15 +31,16 @@ export interface Ctx {
 }
 export const AppCtx = createContext<Ctx>(null!)
 
-export const lang = (L: 0 | 1) => {
+export const lang = (L: 0 | 1, code?: string) => {
+  const c = currency(code)
   const t = (k: Key) => T[k][L]
   const nm = (n?: Name) => (Array.isArray(n) ? n[L] : n ?? '')
   const fd = (s: string, o: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }) => toDate(s).toLocaleDateString(L ? 'ar-EG-u-nu-latn' : 'en-GB', o)
-  return { t, nm, fd, cur: L ? 'ج.م' : 'EGP' }
+  return { t, nm, fd, cur: L ? CURRENCIES[c].ar : c }
 }
 export const useApp = () => {
   const c = use(AppCtx)
-  const l = lang(c.L)
+  const l = lang(c.L, c.d.meta?.cur)
   const catName = (id: string) => {
     const k = c.d.cats.find(x => x.id === id)
     return k ? l.nm(k.name) : id in T ? l.t(id as Key) : id

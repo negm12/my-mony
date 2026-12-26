@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useBlocker } from 'react-router'
 import { firebaseConfig } from './firebase.config'
 import { askGuestLater, guestAsked, guestData } from './store'
-import { M, Seg, useApp } from './ctx'
+import { M, Seg, lang, useApp } from './ctx'
+import { CODES, currency } from './money'
+import { usePlanText } from './plans'
 import type { Key } from './i18n'
 import { TwoStep } from './twostep'
 import { addLock, hasLock, lockSupported, removeLock } from './lock'
@@ -287,9 +289,15 @@ function CheckForm() {
   )
 }
 
-export function InitFields({ v, on }: { v: Record<Acc, string>; on: (v: Record<Acc, string>) => void }) {
-  const { t, cur } = useApp()
+export function InitFields({ v, on, code }: { code?: string; v: Record<Acc, string>; on: (v: Record<Acc, string>) => void }) {
+  const { t, L, d } = useApp()
+  const { cur } = lang(L, code ?? d.meta?.cur)
   return <>{g.ACCS.map(a => <label key={a}>{t(a)} ({cur})<input inputMode="decimal" placeholder="0" dir="ltr" value={v[a]} onChange={e => on({ ...v, [a]: e.target.value })} /></label>)}</>
+}
+export function CurrencySelect({ v, on }: { v: string; on: (c: string) => void }) {
+  const { t, L } = useApp()
+  const names = new Intl.DisplayNames([L ? 'ar' : 'en'], { type: 'currency' })
+  return <label>{t('cury')}<select id="currency" value={v} onChange={e => on(e.target.value)}>{CODES.map(c => <option key={c} value={c}>{c} · {names.of(c)}</option>)}</select></label>
 }
 export const readInit = (v: Record<Acc, string>) => {
   const o = Object.fromEntries(g.ACCS.map(a => [a, v[a].trim() ? g.parseMoney(v[a]) : 0])) as Record<Acc, number>
@@ -297,12 +305,13 @@ export const readInit = (v: Record<Acc, string>) => {
 }
 
 function Settings() {
-  const { d, t, L, setL, save, open, leave, who } = useApp()
+  const { d, t, L, setL, save, open, leave, who, plan } = useApp()
+  const planText = usePlanText()
   const [init, setInit] = useState(() => Object.fromEntries(g.ACCS.map(a => [a, str(d.meta!.init[a])])) as Record<Acc, string>)
   const [msg, setMsg] = useState<Key | null>(null)
   const [busy, setBusy] = useState(false)
   const download = () => {
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'my-money', version: 1, data: d })], { type: 'application/json' }))
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'my-money', version: 1, data: { ...d, access: null } })], { type: 'application/json' }))
     const a = Object.assign(document.createElement('a'), { href: url, download: `my-money-${g.today()}.json` })
     a.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
@@ -317,6 +326,8 @@ function Settings() {
       {who ? <div className="mb-8"><Account /></div> : firebaseConfig.apiKey && <div className="mb-8"><GuestAccount /></div>}
       <h2>{t('lang')}</h2>
       <div className="mt-3 mb-8"><Seg v={L ? 'ar' : 'en'} items={[['en', 'English'], ['ar', 'عربي']]} on={k => setL(k === 'ar' ? 1 : 0)} /></div>
+      <div className="mb-8"><CurrencySelect v={currency(d.meta!.cur)} on={cur => save([{ c: 'meta', id: 'meta', v: { ...d.meta!, cur } }])} /><p className="soft mt-1">{t('curp')}</p></div>
+      {plan.k !== 'open' && <div className="row mb-8"><div><h2>{t('plans')}</h2><p className="soft mt-1">{planText}</p></div><Link className="flex-none rounded-xl bg-ground px-4 py-2.5" to="/plans">{t('p_see')}</Link></div>}
       <Form title={t('initial')} submit={() => { const v = readInit(init); if (!v) return 'badnum'; save([{ c: 'meta', id: 'meta', v: { ...d.meta!, init: v } }]) }}>
         <p className="soft">{t('initn')}</p>
         <InitFields v={init} on={setInit} />

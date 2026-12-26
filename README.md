@@ -62,6 +62,14 @@ If Google retires the model, change `aiModel` in the same file.
 
 The app sends only totals, after you agree on the screen: monthly income and spending by type, budgets, total balance, total debts and your goal. On the free plan, Google may use what is sent to improve its products and people may review it.
 
+## Plans
+
+Everyone gets all features free for 61 days. After that the account is read only until it has a plan: records can be opened, searched and downloaded, not added or changed. `firestore.rules` enforces this, and `npm run test:rules` checks it (needs Java 21).
+
+Prices are in `src/money.ts`: 20 EGP a month or 170 EGP a year; 1 USD or 10 USD for every other currency. Online payment is not connected yet. To give an account paid time by hand, run in Google Cloud Shell:
+
+`bash scripts/plan.sh EMAIL month` (or `year`, or `forever`)
+
 ## Guest
 
 **Continue as guest** uses the app with no account. Records stay in that browser, with no sync, fingerprint lock or AI. After creating an account, the app offers to move them into it.

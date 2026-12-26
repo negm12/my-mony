@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as g from '../src/logic'
+import { TRIAL_DAYS, guessCurrency, planOf, prices, yearlySaves } from '../src/money'
 import { readReport, readTrx, safeNext, toSearch } from '../src/url'
 import { emptyData, type Data, type Tx } from '../src/types'
 
@@ -105,5 +106,25 @@ describe('addresses', () => {
   it('sign-in returns only to this app', () => {
     expect(safeNext('/reports?period=year')).toBe('/reports?period=year')
     for (const v of [null, 'https://evil.com', '//evil.com', '/\\evil.com', 'javascript:1', '/login?next=/x']) expect(safeNext(v)).toBe('/')
+  })
+})
+
+describe('plans', () => {
+  const day = 864e5, now = 1e12
+  it('free period, then read only, unless paid', () => {
+    expect(planOf(null, now).k).toBe('open')
+    expect(planOf({ start: now, paid: 0 }, now)).toMatchObject({ k: 'trial', days: TRIAL_DAYS })
+    expect(planOf({ start: now - TRIAL_DAYS * day, paid: 0 }, now).k).toBe('ended')
+    expect(planOf({ start: 0, paid: now + day }, now)).toMatchObject({ k: 'paid', days: 1 })
+    expect(planOf({ start: 0, paid: now - day }, now).k).toBe('ended')
+  })
+  it('prices', () => {
+    expect(prices('EGP')).toEqual({ cur: 'EGP', monthly: 20, yearly: 170 }); expect(prices('SAR')).toEqual({ cur: 'USD', monthly: 1, yearly: 10 })
+    expect([yearlySaves(prices('EGP')), yearlySaves(prices('USD'))]).toEqual([29, 17])
+  })
+  it('currency from the place, not the language', () => { expect([guessCurrency('Africa/Cairo'), guessCurrency('Europe/Paris'), guessCurrency('Asia/Tokyo')]).toEqual(['EGP', 'EUR', 'USD']) })
+  it('the rules use the same free period', async () => {
+    const { readFileSync } = await import('node:fs')
+    expect(readFileSync('firestore.rules', 'utf8')).toContain(`duration.value(${TRIAL_DAYS}, 'd')`)
   })
 })

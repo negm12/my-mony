@@ -1,8 +1,8 @@
 import { ACCS, iso, toDate, type Period } from './logic'
 import type { Acc } from './types'
 
-export type Tab = 'home' | 'trx' | 'reports' | 'debts' | 'exp' | 'own' | 'plan'
-export const PATHS: Record<Tab, string> = { home: '/', trx: '/transactions', reports: '/reports', debts: '/debts', exp: '/expenses', own: '/own', plan: '/plan' }
+export type Tab = 'home' | 'trx' | 'reports' | 'debts' | 'exp' | 'own' | 'plan' | 'plans'
+export const PATHS: Record<Tab, string> = { home: '/', trx: '/transactions', reports: '/reports', debts: '/debts', exp: '/expenses', own: '/own', plan: '/plan', plans: '/plans' }
 
 /** Query values, with empty ones left out so addresses stay short. */
 export type Query = Record<string, string | null | undefined>

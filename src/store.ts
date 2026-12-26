@@ -9,13 +9,14 @@ export interface Store {
   apply(ops: Op[]): Promise<void>
 }
 
-const KEY = 'my-money-v1', GUEST = 'my-money-guest', LATER = 'my-money-guest-later'
+const KEY = 'my-money-v1', GUEST = 'my-money-guest', LATER = 'my-money-guest-later', SINCE = 'my-money-guest-since'
 const get = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
 
 // ---------- Guest: records live only in this browser, with no account ----------
 export const isGuest = () => get(GUEST) === '1'
 export const startGuest = () => {
   localStorage.setItem(GUEST, '1')
+  if (!get(SINCE)) localStorage.setItem(SINCE, String(Date.now()))
   localStorage.removeItem(LATER)
   // Asks the browser not to clear the records when space is low.
   void navigator.storage?.persist?.().catch(() => {})
@@ -36,6 +37,9 @@ export const localStore = (): Store => {
   return {
     subscribe(f) {
       try { data = { ...emptyData(), ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { /* start empty */ }
+      // Guests get the same free period, counted on this device.
+      if (isGuest() && !get(SINCE)) startGuest()
+      data.access = isGuest() ? { start: Number(get(SINCE)) || Date.now(), paid: 0 } : null
       cb = f
       f(data)
       return () => { cb = () => {} }

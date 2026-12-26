@@ -1,6 +1,7 @@
 import type { Acc, Cat, Data, Debt, Fixed, Op, Tx, TxType } from './types'
 import { LISTS } from './types'
 import { T } from './i18n'
+import { CURRENCIES, currency } from './money'
 
 export type Period = 'day' | 'mon' | 'yr'
 export const ACCS: Acc[] = ['cash', 'bank', 'wallet']
@@ -80,10 +81,12 @@ export const ranking = (d: Data, p: Period, at: string, now: string) => {
 }
 
 export type Reason = { k: 'incUp' | 'incDown' | 'catUp' | 'catDown' | 'share'; cat?: string; v: number; share?: number }
-const SMALL = 20_00 // changes under 20 EGP are noise
+/** What counts as a small expense, in the person's currency. */
+export const smallOf = (d: Data) => CURRENCIES[currency(d.meta?.cur)].small * 100
+const noise = (d: Data) => smallOf(d) / 5 // smaller changes are not worth explaining
 /** Why this period ends short (net < 0) or with savings (net > 0). */
 export const explain = (d: Data, p: Period, at: string, now: string) => {
-  const c = compare(d, p, at, now)
+  const c = compare(d, p, at, now), SMALL = noise(d)
   const inc = total(c.cur, 'in'), out = total(c.cur, 'out'), net = inc - out
   const rank = ranking(d, p, at, now)
   const reasons: Reason[] = []
@@ -110,6 +113,7 @@ export const explain = (d: Data, p: Period, at: string, now: string) => {
 export type Tip = { k: 'missing' | 'over' | 'back' | 'small' | 'late' | 'nobudget'; cat?: string; v: number }
 /** Practical steps from this month's records, biggest first. No AI involved. */
 export const tips = (d: Data, now: string): Tip[] => {
+  const SMALL = noise(d), tiny = smallOf(d)
   const cur = inPeriod(d.tx, 'mon', now), by = byCat(cur), out: Tip[] = []
   if (by.missing) out.push({ k: 'missing', v: by.missing })
   const fixed = new Set(d.fixed.map(f => f.cat))
@@ -119,8 +123,8 @@ export const tips = (d: Data, now: string): Tip[] => {
     if (c.budget && r.v - c.budget >= SMALL) out.push({ k: 'over', cat: r.cat, v: r.v - c.budget })
     else if (r.before != null && !fixed.has(r.cat) && r.v - r.before >= SMALL) out.push({ k: 'back', cat: r.cat, v: r.v - r.before })
   }
-  const small = sum(spending(cur).filter(x => x.amt < 100_00).map(x => x.amt))
-  if (small >= 300_00) out.push({ k: 'small', v: Math.round(small / 3 / 100) * 100 })
+  const small = sum(spending(cur).filter(x => x.amt < tiny).map(x => x.amt))
+  if (small >= tiny * 3) out.push({ k: 'small', v: Math.round(small / 3 / 100) * 100 })
   const late = sum(d.debts.filter(b => b.dir === 'owe' && b.due && b.due < now).map(b => debtLeft(d, b)))
   if (late) out.push({ k: 'late', v: late })
   out.sort((a, b) => b.v - a.v)
@@ -136,7 +140,7 @@ export const aiSummary = (d: Data, now: string, name: (id: string) => string) =>
     return { month: m.slice(0, 7), income: egp(total(l, 'in')), spent: egp(total(l, 'out')), byType: Object.fromEntries(Object.entries(byCat(l)).map(([c, v]) => [name(c), egp(v)])) }
   }).filter(m => m.income || m.spent)
   return {
-    currency: 'EGP', today: now, daysLeftInMonth: daysInMonth(now) - toDate(now).getDate(), balance: egp(balance(d)), months,
+    currency: currency(d.meta?.cur), today: now, daysLeftInMonth: daysInMonth(now) - toDate(now).getDate(), balance: egp(balance(d)), months,
     monthlyBudgets: Object.fromEntries(d.cats.filter(c => c.budget && !c.off).map(c => [name(c.id), egp(c.budget)])),
     fixedMonthlyTotal: egp(sum(d.fixed.map(f => f.amt))), iOwe: egp(debtSum(d, 'owe')), owedToMe: egp(debtSum(d, 'owed')),
     monthlySavingGoal: egp(d.meta?.goal ?? 0),

@@ -5,13 +5,15 @@ import type { Advice } from './ai'
 import type { Who } from './cloud'
 import { AppCtx, lang, useApp, type Ctx } from './ctx'
 import { firebaseConfig } from './firebase.config'
-import { Dialog, InitFields, modalAt, readInit } from './forms'
+import { CurrencySelect, Dialog, InitFields, modalAt, readInit } from './forms'
 import type { Key } from './i18n'
 import { hasLock, unlock } from './lock'
 import { Login, type Mode } from './login'
 import { defaultCats, guestOps, inverse, today } from './logic'
 import { clearGuestData, endGuest, guestData, isGuest, localStore, startGuest, type Store } from './store'
 import { emptyData, type Acc, type Data, type Op } from './types'
+import { guessCurrency, planOf } from './money'
+import { PlanBar, Plans } from './plans'
 import { PATHS, safeNext, toSearch, type Tab } from './url'
 import { Debts, Expenses, Home, Own, Reports, Transactions } from './views'
 
@@ -182,13 +184,17 @@ function Records({ store, children }: { store: Store; children: ReactNode }) {
   const show = useCallback((x: Toast) => {
     setToast(x); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(null), 6000)
   }, [])
+  // Checked again on every render and every minute, so it changes without a reload.
+  const plan = planOf(data?.access ?? null, Date.now())
   const save = (ops: Op[], msg: Key = 'saved') => {
+    if (plan.k === 'ended') return show({ msg: 'readonly' })
     show({ msg, undo: msg === 'restored' ? undefined : inverse(data ?? emptyData(), ops) })
     store.apply(ops).catch(e => { console.error(e); show({ msg: 'saveerr' }) })
   }
   // Records are cleared from this browser only after the account has them.
   const adopt = () => {
     const old = guestData()
+    if (plan.k === 'ended') return show({ msg: 'readonly' })
     if (old) store.apply(guestOps(old, data ?? emptyData())).then(clearGuestData, e => { console.error(e); show({ msg: 'saveerr' }) })
   }
   const go: Ctx['go'] = (tab, query = {}, replace = false) => {
@@ -208,7 +214,7 @@ function Records({ store, children }: { store: Store; children: ReactNode }) {
   if (failed) return <Page><p role="alert">{t('loaderr')}</p>{out}</Page>
   if (!data) return <Page><p className="soft">{t(net ? 'loading' : 'waitnet')}</p>{net && slow && <><p role="alert">{t('slow')}</p>{out}</>}</Page>
   return (
-    <AppCtx value={{ d: data, L, setL, now, save, open, go, leave, who, cloud, refresh, adopt, advice, setAdvice }}>
+    <AppCtx value={{ d: data, L, setL, now, plan, save, open, go, leave, who, cloud, refresh, adopt, advice, setAdvice }}>
       <Start value={{
         adopt, net, toast, hide: () => setToast(null),
         undo: () => { if (toast?.undo) store.apply(toast.undo).catch(() => show({ msg: 'saveerr' })); setToast(null) },
@@ -221,7 +227,7 @@ function Records({ store, children }: { store: Store; children: ReactNode }) {
 // ---------- Screens ----------
 
 function Shell() {
-  const { d, t, L, who, open } = useApp()
+  const { d, t, L, who, open, plan } = useApp()
   const { net, toast, hide, undo } = use(Start)
   const loc = useLocation()
   const modal = modalAt(loc.pathname, loc.search, d, !!who)
@@ -238,6 +244,7 @@ function Shell() {
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
         </button>
       </div></header>
+      {tab !== 'plans' && <PlanBar />}
       <main>
         <Routes location={screen}>
           <Route path={PATHS.home} element={<Home />} />
@@ -247,19 +254,21 @@ function Shell() {
           <Route path={PATHS.exp} element={<Expenses />} />
           <Route path={PATHS.own} element={<Own />} />
           <Route path={PATHS.plan} element={<Plan />} />
+          <Route path={PATHS.plans} element={<Plans />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
       <nav><div>
         {(Object.keys(ICONS) as (keyof typeof ICONS)[]).map(k => (
-          <Link key={k} to={PATHS[k]} onClick={hide} aria-current={tab === k || ((tab === 'own' || tab === 'plan') && k === 'home') ? 'page' : undefined}>
+          <Link key={k} to={PATHS[k]} onClick={hide} aria-current={tab === k || ((tab === 'own' || tab === 'plan' || tab === 'plans') && k === 'home') ? 'page' : undefined}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[k]} /></svg>{t(k)}
           </Link>
         ))}
         <button className="plus" aria-label={t('add')} onClick={() => open('/transactions/new')}><svg viewBox="0 0 24 24" aria-hidden="true" className="size-[30px]! stroke-[2.4]!"><path d="M12 5v14M5 12h14" /></svg></button>
       </div></nav>
       {/* Guard: an address for a record that does not exist goes to its list. */}
-      {modal && (modal.body ? <Dialog key={loc.pathname} onClose={() => open(null)}>{modal.body}</Dialog> : !bg && <Navigate to={modal.parent} replace />)}
+      {/* Guard: without a plan, forms that change records lead to the plans. */}
+      {modal && (plan.k === 'ended' && !loc.pathname.startsWith('/settings') ? <Navigate to="/plans" replace /> : modal.body ? <Dialog key={loc.pathname} onClose={() => open(null)}>{modal.body}</Dialog> : !bg && <Navigate to={modal.parent} replace />)}
       {toast && <div className="toast" role="status"><span>{t(toast.msg)}</span>{toast.undo ? <button onClick={undo}>{t('undo')}</button> : <button onClick={hide}>{t('close')}</button>}</div>}
     </>
   )
@@ -279,6 +288,7 @@ function Welcome() {
   const next = useSearchParams()[0].get('next')
   const [v, setV] = useState<Record<Acc, string>>({ cash: '', bank: '', wallet: '' })
   const [bad, setBad] = useState(false)
+  const [cur, setCur] = useState<string>(() => guessCurrency())
   if (d.meta) return <Navigate to={safeNext(next)} replace />
   return (
     <Page>
@@ -287,11 +297,12 @@ function Welcome() {
         e.preventDefault()
         const init = readInit(v)
         if (!init) return setBad(true)
-        start([...defaultCats().map(c => ({ c: 'cats', id: c.id, v: c }) as Op), { c: 'meta', id: 'meta', v: { id: 'meta', init } }])
+        start([...defaultCats().map(c => ({ c: 'cats', id: c.id, v: c }) as Op), { c: 'meta', id: 'meta', v: { id: 'meta', init, cur } }])
       }}>
         <h1 className="font-num text-4xl leading-tight font-semibold">{t('welcome')}</h1>
         <p className="soft">{t('setp')}</p>
-        <InitFields v={v} on={setV} />
+        <CurrencySelect v={cur} on={setCur} />
+        <InitFields v={v} on={setV} code={cur} />
         <p className="err" role="alert">{bad && t('badnum')}</p>
         <button className="main">{t('start')}</button>
         <button type="button" className="link justify-self-start" onClick={() => setL(L ? 0 : 1)}>{L ? 'English' : 'عربي'}</button>

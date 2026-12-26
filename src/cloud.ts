@@ -6,7 +6,7 @@ import {
 } from 'firebase/auth'
 import {
   clearIndexedDbPersistence, collection, doc, initializeFirestore, onSnapshot, persistentLocalCache,
-  persistentMultipleTabManager, terminate, waitForPendingWrites, writeBatch,
+  persistentMultipleTabManager, serverTimestamp, setDoc, terminate, waitForPendingWrites, writeBatch,
 } from 'firebase/firestore'
 import { firebaseConfig } from './firebase.config'
 import type { Key } from './i18n'
@@ -148,6 +148,17 @@ export const cloudStore = (uid: string): Store => {
           waiting.delete('meta')
           emit()
         }, bad),
+      )
+      // The plan. A problem here never hides the records: the database rules decide what can be changed.
+      const access = doc(db, 'access', uid)
+      let asked = false
+      offs.push(
+        onSnapshot(access, { includeMetadataChanges: true }, s => {
+          const a = s.data({ serverTimestamps: 'estimate' })
+          if (a) data.access = { start: a.start?.toMillis() ?? 0, paid: a.paidUntil?.toMillis() ?? 0 }
+          else if (!s.metadata.fromCache && !asked) { asked = true; setDoc(access, { start: serverTimestamp() }).catch(e => console.error(e)) }
+          emit()
+        }, e => console.error(e)),
       )
       return () => offs.forEach(f => f())
     },

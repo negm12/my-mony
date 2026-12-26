@@ -228,7 +228,7 @@ export function Reports() {
   const end = isNow ? now : g.plus(g.shift(per, at, 1), -1)
   const days = Math.max(1, g.daysBetween(first > start ? first : start, end) + 1)
   const biggest = g.spending(l).sort((a, b) => b.amt - a.amt)[0]
-  const small = g.spending(l).filter(x => x.amt < 100_00)
+  const small = g.spending(l).filter(x => x.amt < g.smallOf(d))
   const prev = g.compare(d, per, at, now).prev, before = prev ? g.total(prev, 'out') : 0
   const change = before ? Math.round((out / before - 1) * 100) : null
   const step = (n: number) => { const to = g.shift(per, at, n); go('reports', { period: periodName(per), date: g.samePeriod(per, to, now) ? '' : to }) }
@@ -287,7 +287,7 @@ export function Reports() {
           <ul className="[&_.row>span:last-child]:text-end">
             <li><div className="row"><span>{t('avg')}</span><span><M n={Math.round(out / days / 100) * 100} /></span></div></li>
             <li><div className="row"><span>{t('biggest')}</span><span>{biggest ? <><M n={biggest.amt} /> <span className="soft">{catName(biggest.cat)}, {fd(biggest.date)}</span></> : <M n={0} />}</span></div></li>
-            <li><div className="row"><span>{t('small')}</span><span><M n={g.sum(small.map(x => x.amt))} /> <span className="soft">{small.length} {t('times')}</span></span></div></li>
+            <li><div className="row"><span>{t('small').replace('{n}', String(g.smallOf(d) / 100))}</span><span><M n={g.sum(small.map(x => x.amt))} /> <span className="soft">{small.length} {t('times')}</span></span></div></li>
             <li><div className="row"><span>{t('unacc')}</span><span><M n={cats.missing ?? 0} /></span></div></li>
             <li><div className="row"><span>{t('vs')}</span>{change == null ? <span className="soft">{t('same0')}</span> : <span className={`num ${change > 0 ? 'out' : change < 0 ? 'in' : ''}`} dir="ltr">{change > 0 ? '+' : change < 0 ? '−' : ''}{Math.abs(change)}%</span>}</div></li>
           </ul>

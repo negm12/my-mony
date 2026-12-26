@@ -87,7 +87,7 @@ export function Plan() {
             <h2>{t('steps')}</h2>
             {tips.length ? <ul>{tips.map(x => (
               <li key={x.k + x.cat}><div className="row">
-                <span className="break-words">{x.cat ? catName(x.cat) : t(TIP[x.k][0]!)}<span className="soft">{t(TIP[x.k][1])}</span></span>
+                <span className="break-words">{x.cat ? catName(x.cat) : t(TIP[x.k][0]!)}<span className="soft">{t(TIP[x.k][1]).replace('{n}', String(g.smallOf(d) / 100))}</span></span>
                 {x.v > 0 && <M n={x.v} />}
               </div></li>
             ))}</ul> : <p className="soft mt-2">{t('nosteps')}</p>}
@@ -101,13 +101,13 @@ export function Plan() {
 
 const OK = 'my-money-ai-ok'
 function Ai() {
-  const { d, t, L, now, cur, who, catName, advice, setAdvice } = useApp()
+  const { d, t, L, now, cur, who, catName, advice, setAdvice, plan } = useApp()
   const [ok, setOk] = useState(() => { try { return localStorage.getItem(OK) === who?.uid } catch { return false } })
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<Key | null>(null)
   const data = g.aiSummary(d, now, catName)
-  const stop: Key | null = !who ? 'ailocal' : !appCheckSiteKey ? 'aiset' : !data.months.length ? 'ainone' : null
+  const stop: Key | null = plan.k === 'ended' ? 'readonly' : !who ? 'ailocal' : !appCheckSiteKey ? 'aiset' : !data.months.length ? 'ainone' : null
   const run = async () => {
     if (!navigator.onLine) return setErr('aioff')
     setBusy(true); setErr(null)

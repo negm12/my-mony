@@ -41,11 +41,11 @@ export const analyze = async (summary: object, question: string, L: 0 | 1) => {
   start()
   const model = getGenerativeModel(getAI(app, { backend: new GoogleAIBackend(), useLimitedUseAppCheckTokens: true }), {
     model: aiModel,
-    systemInstruction: `You help one person in Egypt understand and improve their personal budget.
-Use only the figures in the JSON. Amounts are whole EGP. The latest month is not finished: today and daysLeftInMonth say how far along it is, and income may still arrive.
+    systemInstruction: `You help one person understand and improve their personal budget.
+Use only the figures in the JSON. Amounts are whole units of the currency in the JSON. The latest month is not finished: today and daysLeftInMonth say how far along it is, and income may still arrive.
 summary: two or three short sentences saying whether they are saving or short, and why.
 reasons: up to four causes, each with its figures.
-steps: three to five practical steps, biggest effect first. saves is a realistic monthly saving in EGP, never more than is spent on that item, or 0 when it does not apply.
+steps: three to five practical steps, biggest effect first. saves is a realistic monthly saving in that currency, never more than is spent on that item, or 0 when it does not apply.
 If months are few, say the picture is still incomplete. Do not recommend loans, investments or financial products. Be kind and direct. No markdown.
 Write everything in ${L ? 'simple Egyptian-friendly Arabic' : 'simple English'}.`,
     generationConfig: { responseMimeType: 'application/json', responseJsonSchema: schema },
