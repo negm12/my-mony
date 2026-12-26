@@ -13,12 +13,13 @@ export function Login({ cloud, L, setL, onDone }: { cloud: Cloud; L: 0 | 1; setL
   const [pass, setPass] = useState('')
   const [shown, setShown] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [google, setGoogle] = useState(false)
   const [err, setErr] = useState<Key | null>(null)
   const [sent, setSent] = useState(false)
   const to = (m: Mode) => { setMode(m); setErr(null); setSent(false); setPass('') }
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true); setErr(null)
-    try { await f(); onDone() } catch (e) { setErr(cloud.authError(e)) } finally { setBusy(false) }
+    try { await f(); onDone() } catch (e) { console.error(e); setErr(cloud.authError(e)) } finally { setBusy(false) }
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -38,6 +39,7 @@ export function Login({ cloud, L, setL, onDone }: { cloud: Cloud; L: 0 | 1; setL
       <h1 className="font-num text-5xl leading-tight font-semibold">{t('title')}</h1>
       <p>{t('loginp')}</p>
       {mode !== 'reset' && <div className="seg">{(['signin', 'signup'] as const).map(m => <button key={m} type="button" aria-pressed={m === mode} onClick={() => to(m)}>{t(m)}</button>)}</div>}
+      {err && <p role="alert" className="rounded-xl border border-debit px-4 py-3">{t(err)}</p>}
       <form noValidate className="grid gap-3.5" onSubmit={submit}>
         {mode === 'signup' && <label>{t('yourname')}<input id="name" className="bg-panel" autoComplete="name" maxLength={60} value={name} onChange={e => setName(e.target.value)} /></label>}
         <label>{t('email')}<input id="email" className="bg-panel" type="email" autoComplete="email" dir="ltr" value={email} onChange={e => setEmail(e.target.value)} /></label>
@@ -47,7 +49,6 @@ export function Login({ cloud, L, setL, onDone }: { cloud: Cloud; L: 0 | 1; setL
             <button type="button" className="min-h-[46px]" aria-pressed={shown} onClick={() => setShown(!shown)}>{t(shown ? 'hidep' : 'showp')}</button>
           </div>
         )}
-        <p className="err" role="alert">{err && t(err)}</p>
         {sent && <p role="status">{t('sent')}</p>}
         <button className="main disabled:opacity-40" disabled={busy}>{t(mode === 'reset' ? 'sendlink' : mode)}</button>
       </form>
@@ -56,7 +57,7 @@ export function Login({ cloud, L, setL, onDone }: { cloud: Cloud; L: 0 | 1; setL
         : <>
             {mode === 'signin' && <button className="link justify-self-start" onClick={() => to('reset')}>{t('forgot')}</button>}
             <p className="soft text-center">{t('or')}</p>
-            <button disabled={busy} onClick={() => run(cloud.signIn)}>{t('login')}</button>
+            <button disabled={busy} onClick={() => { setGoogle(true); void run(cloud.signIn).finally(() => setGoogle(false)) }}>{t(google ? 'wait' : 'login')}</button>
           </>}
       <button className="link justify-self-start" onClick={() => setL(L ? 0 : 1)}>{L ? 'English' : 'عربي'}</button>
     </>

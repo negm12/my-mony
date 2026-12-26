@@ -46,6 +46,9 @@ export const authError = (e: unknown): Key => {
     case 'auth/email-already-in-use': return 'e_used'
     case 'auth/too-many-requests': return 'e_many'
     case 'auth/network-request-failed': return 'e_net'
+    case 'google-off': return 'e_google'
+    case 'auth/popup-closed-by-user': return 'e_closed'
+    case 'auth/unauthorized-domain': return 'e_domain'
     case 'auth/operation-not-allowed': return 'e_off'
     default: return 'loginerr'
   }
@@ -57,7 +60,8 @@ export const signIn = async () => {
     await signInWithPopup(auth, google)
   } catch (e) {
     const code = (e as { code?: string }).code
-    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') return
+    if (code === 'auth/cancelled-popup-request') return
+    if (code === 'auth/operation-not-allowed') throw Object.assign(new Error(code), { code: 'google-off' })
     if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') return signInWithRedirect(auth, google)
     throw e
   }

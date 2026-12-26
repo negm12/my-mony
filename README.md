@@ -21,7 +21,7 @@ In https://console.firebase.google.com:
 
 1. Create a project. Google Analytics is not needed.
 2. Authentication: get started, then enable **Email/Password** and **Google** as sign-in methods.
-3. Firestore Database: create a database in **production mode**. Choose a location near you; it cannot be changed later.
+3. Firestore Database: create a database in **production mode**. It must be **Standard edition, Native mode**, with the ID `(default)`. A database in Datastore mode does not work with this app. Choose a location near you; it cannot be changed later.
 4. Project settings, Your apps: add a **Web** app and copy the `firebaseConfig` values.
 5. Paste them into `src/firebase.config.ts`, and put the project ID in `.firebaserc`.
 

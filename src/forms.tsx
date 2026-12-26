@@ -292,6 +292,7 @@ function Settings() {
   }
   return (
     <>
+      {who && <div className="mb-8"><Account /></div>}
       <Form title={t('settings')} submit={() => { const v = readInit(init); if (!v) return 'badnum'; save([{ c: 'meta', id: 'meta', v: { ...d.meta!, init: v } }]) }}>
         <Seg v={L ? 'ar' : 'en'} items={[['en', 'English'], ['ar', 'عربي']]} on={k => setL(k === 'ar' ? 1 : 0)} />
         <h2 className="mt-2">{t('initial')}</h2>
@@ -304,10 +305,35 @@ function Settings() {
         <button onClick={download}>{t('export')}</button>
         <label className="relative flex! min-h-11 cursor-pointer items-center rounded-xl bg-ground px-4 text-base! text-white! focus-within:outline-2 focus-within:outline-rose">{t('import')}<input type="file" accept=".json,application/json" className="absolute inset-0 cursor-pointer opacity-0" onChange={e => { void restore(e.target.files?.[0]); e.target.value = '' }} /></label>
       </div>
-      {who && <Account />}
       {leave && <button className="mt-6" disabled={busy} onClick={() => { setBusy(true); leave().catch(() => { setMsg('unsynced'); setBusy(false) }) }}>{t('logout')}</button>}
       <p className="err mt-2" role="alert">{msg && t(msg)}</p>
     </>
+  )
+}
+
+const ASKED = 'my-money-lock-asked'
+/** Offers the fingerprint lock once, on Home, when this device can do it. */
+export function LockOffer() {
+  const { t, who } = useApp()
+  const [show, setShow] = useState(false)
+  const [err, setErr] = useState(false)
+  useEffect(() => {
+    if (!who || hasLock(who.uid)) return
+    try { if (localStorage.getItem(ASKED)) return } catch { return }
+    void lockSupported().then(setShow)
+  }, [who])
+  if (!show || !who) return null
+  const done = () => { try { localStorage.setItem(ASKED, '1') } catch { /* asks again next time */ } setShow(false) }
+  return (
+    <section className="rounded-2xl bg-panel p-4">
+      <h2>{t('lockask')}</h2>
+      <p className="soft mt-1">{t('lockp')}</p>
+      <div className="mt-3 flex gap-3">
+        <button className="main" onClick={() => addLock(who.uid, who.email || who.name || 'My money').then(done, () => setErr(true))}>{t('lockon')}</button>
+        <button className="bg-ground" onClick={done}>{t('later')}</button>
+      </div>
+      {err && <p className="err mt-2" role="alert">{t('lockerr')}</p>}
+    </section>
   )
 }
 
@@ -324,7 +350,7 @@ function Account() {
   }
   return (
     <>
-      <h2 className="mt-8">{t('account')}</h2>
+      <h2>{t('account')}</h2>
       <p className="mt-2 break-words">{who!.name}<span className="soft block">{who!.email}</span></p>
       {!who!.verified && who!.email && <div className="row mt-2"><p className="soft">{t('unver')}</p><button className="flex-none" onClick={() => confirmAgain?.().then(() => setMsg('resent'), () => setMsg('e_many'))}>{t('resend')}</button></div>}
       <div className="row mt-5">

@@ -21,6 +21,10 @@ const ICONS = {
   debts: 'M4 8h14l-4-4M20 16H6l4 4',
   exp: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4M16 4v4M8 10v4M14 16v4',
 }
+/** Each page has its own address, so Back, refresh and links work. firebase.json sends every address to this app. */
+const PATHS: Record<Tab, string> = { home: '/', trx: '/transactions', reports: '/reports', debts: '/debts', exp: '/expenses', own: '/own', plan: '/plan' }
+const tabNow = () => (Object.keys(PATHS) as Tab[]).find(k => PATHS[k] === location.pathname) ?? 'home'
+
 const savedLang = (): 0 | 1 => {
   try { const v = localStorage.getItem('my-money-lang'); if (v) return v === '1' ? 1 : 0 } catch { /* fall through */ }
   return navigator.language.startsWith('ar') ? 1 : 0
@@ -106,7 +110,7 @@ function Records({ store, L, setL, leave, who, confirmAgain }: { store: Store; L
   const [failed, setFailed] = useState(false)
   const [net, setNet] = useState(navigator.onLine)
   const [now, setNow] = useState(today)
-  const [tab, setTab] = useState<Tab>('home')
+  const [tab, setTab] = useState<Tab>(tabNow)
   const [per, setPer] = useState<Period>('mon')
   const [trx, setTrx] = useState<Trx>({ year: today().slice(0, 4), month: null, kind: 'all', q: '' })
   const [modal, open] = useState<Modal | null>(null)
@@ -123,6 +127,19 @@ function Records({ store, L, setL, leave, who, confirmAgain }: { store: Store; L
     return () => { clearInterval(id); for (const e of ['online', 'offline', 'focus']) removeEventListener(e, tick); document.removeEventListener('visibilitychange', tick) }
   }, [])
 
+  useEffect(() => {
+    const back = () => { setTab(tabNow()); open(null); setToast(null); setTrx({ year: today().slice(0, 4), month: null, kind: 'all', q: '' }) }
+    addEventListener('popstate', back)
+    return () => removeEventListener('popstate', back)
+  }, [])
+  // Firestore retries without an error when its database is missing, so say something after a while.
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (data || !net) return
+    const id = setTimeout(() => setSlow(true), 12_000)
+    return () => clearTimeout(id)
+  }, [data, net])
+
   const show = useCallback((x: { msg: Key; undo?: Op[] }) => {
     setToast(x); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(null), 6000)
   }, [])
@@ -131,12 +148,14 @@ function Records({ store, L, setL, leave, who, confirmAgain }: { store: Store; L
     store.apply(ops).catch(e => { console.error(e); show({ msg: 'saveerr' }) })
   }
   const go = (n: Tab, f: Partial<Trx> = {}) => {
+    if (location.pathname !== PATHS[n]) history.pushState(null, '', PATHS[n])
     setTab(n); setToast(null); setTrx({ year: now.slice(0, 4), month: null, kind: 'all', q: '', ...f }); scrollTo(0, 0)
   }
   const ctx: Ctx = { d: data ?? emptyData(), L, setL, now, save, open, go, leave, who, confirmAgain, advice, setAdvice }
 
-  if (failed) return <Page><p role="alert">{t('loaderr')}</p></Page>
-  if (!data) return <Page><p className="soft">{t(net ? 'loading' : 'waitnet')}</p></Page>
+  const out = leave && <button className="justify-self-start" onClick={() => leave().catch(() => location.reload())}>{t('logout')}</button>
+  if (failed) return <Page><p role="alert">{t('loaderr')}</p>{out}</Page>
+  if (!data) return <Page><p className="soft">{t(net ? 'loading' : 'waitnet')}</p>{net && slow && <><p role="alert">{t('slow')}</p>{out}</>}</Page>
   if (!data.meta) return <AppCtx value={ctx}><Welcome start={ops => store.apply(ops).catch(() => setFailed(true))} /></AppCtx>
   return (
     <AppCtx value={ctx}>

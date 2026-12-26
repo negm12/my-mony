@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { TopExpenses, Why } from './advice'
 import { M, Meter, Nothing, S, Seg, TxRow, useApp, type Trx } from './ctx'
+import { LockOffer } from './forms'
 import type { Key } from './i18n'
 import * as g from './logic'
 import type { Period } from './logic'
@@ -79,6 +80,7 @@ export function Home({ openReport }: { openReport: (p: Period) => void }) {
           })}
         </div>
       </section>
+      <LockOffer />
       {lost > 0 && (
         <div className="alert row wrap">
           <div className="flex-[1_1_220px]"><b><M n={lost} /> {cur} {t('lost')}</b><p>{t('lostp')}</p></div>
