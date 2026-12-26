@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { M, Seg, useApp, type Modal } from './ctx'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useBlocker } from 'react-router'
+import { M, Seg, useApp } from './ctx'
 import type { Key } from './i18n'
 import { addLock, hasLock, lockSupported, removeLock } from './lock'
 import * as g from './logic'
-import type { Acc, Cat, Fixed, Name, Op, Tx, TxType } from './types'
+import type { Acc, Cat, Data, Fixed, Name, Op, Tx, TxType } from './types'
 
 const str = (n?: number) => (n ? String(n / 100) : '')
 /** Keeps a built-in two-language name unless the text was changed. */
@@ -19,17 +20,35 @@ export function Dialog({ children, onClose }: { children: ReactNode; onClose: ()
 function Form({ title, submit, del, delLabel = 'del', children }: { title: string; submit: () => Key | void; del?: () => void; delLabel?: Key; children: ReactNode }) {
   const { t, open } = useApp()
   const [err, setErr] = useState<Key | null>(null)
+  // Guard: Back, Esc or another link asks first when something was typed. Saving, deleting and Cancel do not.
+  const dirty = useRef(false), free = useRef(false)
+  const block = useBlocker(useCallback(({ currentLocation: a, nextLocation: b }) => dirty.current && !free.current && a.pathname !== b.pathname, []))
+  useEffect(() => {
+    const f = (e: BeforeUnloadEvent) => { if (dirty.current && !free.current) e.preventDefault() }
+    addEventListener('beforeunload', f)
+    return () => removeEventListener('beforeunload', f)
+  }, [])
+  const close = () => { free.current = true; open(null) }
   return (
     <>
       <h2>{title}</h2>
-      <form noValidate onSubmit={e => { e.preventDefault(); const r = submit(); if (r) setErr(r); else open(null) }}>
+      <form noValidate onChange={() => { dirty.current = true }} onClick={e => { if ((e.target as Element).closest('.chips, .seg')) dirty.current = true }}
+        onSubmit={e => { e.preventDefault(); const r = submit(); if (r) setErr(r); else close() }}>
         {children}
-        <p className="err" role="alert">{err && t(err)}</p>
-        <div className="row">
-          <button type="button" onClick={() => open(null)}>{t('cancel')}</button>
-          {del && <button type="button" onClick={() => { del(); open(null) }}>{t(delLabel)}</button>}
-          <button className="main flex-1">{t('save')}</button>
-        </div>
+        {block.state === 'blocked' ? (
+          <div role="alertdialog" aria-label={t('leaveq')} className="rounded-xl border border-rose p-4">
+            <b className="font-semibold">{t('leaveq')}</b>
+            <p className="soft">{t('leavep')}</p>
+            <div className="mt-3 flex gap-3"><button type="button" className="main" autoFocus onClick={() => block.reset()}>{t('stay')}</button><button type="button" onClick={() => block.proceed()}>{t('leaveb')}</button></div>
+          </div>
+        ) : <>
+          <p className="err" role="alert">{err && t(err)}</p>
+          <div className="row">
+            <button type="button" onClick={close}>{t('cancel')}</button>
+            {del && <button type="button" onClick={() => { del(); close() }}>{t(delLabel)}</button>}
+            <button className="main flex-1">{t('save')}</button>
+          </div>
+        </>}
       </form>
     </>
   )
@@ -293,9 +312,9 @@ function Settings() {
   return (
     <>
       {who && <div className="mb-8"><Account /></div>}
-      <Form title={t('settings')} submit={() => { const v = readInit(init); if (!v) return 'badnum'; save([{ c: 'meta', id: 'meta', v: { ...d.meta!, init: v } }]) }}>
-        <Seg v={L ? 'ar' : 'en'} items={[['en', 'English'], ['ar', 'عربي']]} on={k => setL(k === 'ar' ? 1 : 0)} />
-        <h2 className="mt-2">{t('initial')}</h2>
+      <h2>{t('lang')}</h2>
+      <div className="mt-3 mb-8"><Seg v={L ? 'ar' : 'en'} items={[['en', 'English'], ['ar', 'عربي']]} on={k => setL(k === 'ar' ? 1 : 0)} /></div>
+      <Form title={t('initial')} submit={() => { const v = readInit(init); if (!v) return 'badnum'; save([{ c: 'meta', id: 'meta', v: { ...d.meta!, init: v } }]) }}>
         <p className="soft">{t('initn')}</p>
         <InitFields v={init} on={setInit} />
       </Form>
@@ -373,17 +392,39 @@ function GoalForm() {
   return <Form title={t('goal')} submit={submit}><Amount label="goalo" v={amt} on={setAmt} focus /></Form>
 }
 
-export function ModalBody({ m }: { m: Modal }) {
-  switch (m.k) {
-    case 'tx': return <TxForm tx={m.tx} />
-    case 'debtTx': return <DebtTxForm tx={m.tx} />
-    case 'debt': return <DebtForm />
-    case 'pay': return <PayForm id={m.debt.id} />
-    case 'cat': return <CatForm cat={m.cat} />
-    case 'fixed': return <FixedForm fixed={m.fixed} />
-    case 'asset': return <AssetForm asset={m.asset} />
-    case 'check': return <CheckForm />
-    case 'settings': return <Settings />
-    case 'goal': return <GoalForm />
+/** Forms and their addresses. each returns null when the address names a record that does not exist. */
+export function modalAt(path: string, search: string, d: Data): { parent: string; body: ReactNode } | null {
+  const [a, b, c, ...rest] = path.split('/').filter(Boolean)
+  if (rest.length) return null
+  const one = !c
+  switch (a) {
+    case 'settings': return b ? null : { parent: '/', body: <Settings /> }
+    case 'check': return b ? null : { parent: '/', body: <CheckForm /> }
+    case 'plan': return b === 'goal' && one ? { parent: '/plan', body: <GoalForm /> } : null
+    case 'transactions': {
+      if (!b || !one) return null
+      if (b === 'new') {
+        const f = d.fixed.find(x => x.id === new URLSearchParams(search).get('fixed'))
+        return { parent: '/transactions', body: <TxForm tx={f && { type: 'out', cat: f.cat, acc: f.acc, amt: f.amt, note: f.name, fid: f.id }} /> }
+      }
+      const tx = d.tx.find(x => x.id === b)
+      return { parent: '/transactions', body: tx ? (d.debts.some(x => x.id === tx.did) ? <DebtTxForm tx={tx} /> : <TxForm tx={tx} />) : null }
+    }
+    case 'debts': {
+      if (b === 'new' && one) return { parent: '/debts', body: <DebtForm /> }
+      return b && c === 'pay' ? { parent: '/debts', body: d.debts.some(x => x.id === b) ? <PayForm id={b} /> : null } : null
+    }
+    case 'expenses': {
+      if (!c) return null
+      if (b === 'types') { const cat = d.cats.find(x => x.id === c); return { parent: '/expenses', body: c === 'new' ? <CatForm /> : cat ? <CatForm cat={cat} /> : null } }
+      if (b === 'fixed') { const f = d.fixed.find(x => x.id === c); return { parent: '/expenses', body: c === 'new' ? <FixedForm /> : f ? <FixedForm fixed={f} /> : null } }
+      return null
+    }
+    case 'own': {
+      if (!b || !one) return null
+      const x = d.assets.find(z => z.id === b)
+      return { parent: '/own', body: b === 'new' ? <AssetForm /> : x ? <AssetForm asset={x} /> : null }
+    }
+    default: return null
   }
 }

@@ -62,6 +62,22 @@ If Google retires the model, change `aiModel` in the same file.
 
 The app sends only totals, after you agree on the screen: monthly income and spending by type, budgets, total balance, total debts and your goal. On the free plan, Google may use what is sent to improve its products and people may review it.
 
+## Screens and addresses
+
+| Address | Screen |
+| --- | --- |
+| `/login`, `/signup`, `/forgot` | Sign in, create account, reset password |
+| `/welcome` | Starting balance |
+| `/` | Home |
+| `/transactions` | Filters: `year`, `month`, `type` (debit, credit, debts), `cat`, `place` (cash, bank, wallet), `debt`, `q` |
+| `/transactions/new`, `/transactions/:id` | Add or edit |
+| `/reports` | `period` (day, month, year), `date` |
+| `/debts`, `/debts/new`, `/debts/:id/pay` | Debts |
+| `/expenses`, `/expenses/types/:id`, `/expenses/fixed/:id` | Budgets and fixed expenses (`new` adds one) |
+| `/own`, `/own/:id`, `/plan`, `/plan/goal`, `/check`, `/settings` | Belongings, plan, goal, balance check, settings |
+
+Guards in `src/App.tsx`: signed-out people go to `/login` and return to the address they wanted; signed-in people skip the sign-in pages; the starting balance comes first; an unknown record goes to its list. A form with unsaved typing asks before leaving (`src/forms.tsx`). Address values are read and checked in `src/url.ts`.
+
 ## Good to know
 
 - `npm test` checks the money calculations.

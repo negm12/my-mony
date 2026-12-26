@@ -3,22 +3,18 @@ import { T, type Key } from './i18n'
 import { formatMoney, toDate } from './logic'
 import type { Advice } from './ai'
 import type { Who } from './cloud'
-import type { Data, Debt, Fixed, Cat, Asset, Name, Op, Tx } from './types'
+import type { Data, Name, Op, Tx } from './types'
+import type { Query, Tab } from './url'
 
-export type Tab = 'home' | 'trx' | 'reports' | 'debts' | 'exp' | 'own' | 'plan'
-export type Modal =
-  | { k: 'tx'; tx?: Partial<Tx> } | { k: 'debtTx'; tx: Tx } | { k: 'debt' } | { k: 'pay'; debt: Debt }
-  | { k: 'cat'; cat?: Cat } | { k: 'fixed'; fixed?: Fixed } | { k: 'asset'; asset?: Asset } | { k: 'check' } | { k: 'settings' } | { k: 'goal' }
-
-export interface Trx { year: string; month: string | null; kind: 'all' | 'out' | 'in' | 'debts'; q: string }
 export interface Ctx {
   d: Data
   L: 0 | 1
   setL: (l: 0 | 1) => void
   now: string
   save: (ops: Op[], msg?: Key) => void
-  open: (m: Modal | null) => void
-  go: (t: Tab, trx?: Partial<Trx>) => void
+  /** Opens a form at its own address, over the current screen. null closes it. */
+  open: (path: string | null) => void
+  go: (t: Tab, query?: Query, replace?: boolean) => void
   leave?: () => Promise<void>
   /** The signed-in person, or null when saving only in this browser. */
   who: Who | null
@@ -48,7 +44,7 @@ export const useApp = () => {
     if (!b) return catName(x.cat)
     return `${l.t(x.role === 'open' ? (b.dir === 'owe' ? 'd_oo' : 'd_od') : b.dir === 'owe' ? 'd_po' : 'd_pd')} ${b.who}`
   }
-  const editTx = (x: Tx) => c.open(x.did && c.d.debts.some(b => b.id === x.did) ? { k: 'debtTx', tx: x } : { k: 'tx', tx: x })
+  const editTx = (x: Tx) => c.open(`/transactions/${x.id}`)
   return { ...c, ...l, catName, txName, editTx }
 }
 

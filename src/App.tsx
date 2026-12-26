@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, use, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Link, Navigate, Outlet, Route, RouterProvider, Routes, ScrollRestoration, createBrowserRouter, useLocation, useNavigate, useSearchParams, type Location } from 'react-router'
 import { Plan } from './advice'
 import type { Advice } from './ai'
 import type { Who } from './cloud'
-import { AppCtx, lang, useApp, type Ctx, type Modal, type Tab, type Trx } from './ctx'
+import { AppCtx, lang, useApp, type Ctx } from './ctx'
 import { firebaseConfig } from './firebase.config'
-import { Dialog, InitFields, ModalBody, readInit } from './forms'
+import { Dialog, InitFields, modalAt, readInit } from './forms'
 import type { Key } from './i18n'
 import { hasLock, unlock } from './lock'
-import { Login } from './login'
-import { defaultCats, inverse, today, type Period } from './logic'
+import { Login, type Mode } from './login'
+import { defaultCats, inverse, today } from './logic'
 import { localStore, type Store } from './store'
 import { emptyData, type Acc, type Data, type Op } from './types'
+import { PATHS, safeNext, toSearch, type Tab } from './url'
 import { Debts, Expenses, Home, Own, Reports, Transactions } from './views'
 
 const online = !!firebaseConfig.apiKey
@@ -21,29 +23,26 @@ const ICONS = {
   debts: 'M4 8h14l-4-4M20 16H6l4 4',
   exp: 'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h8M16 18h4M16 4v4M8 10v4M14 16v4',
 }
-/** Each page has its own address, so Back, refresh and links work. firebase.json sends every address to this app. */
-const PATHS: Record<Tab, string> = { home: '/', trx: '/transactions', reports: '/reports', debts: '/debts', exp: '/expenses', own: '/own', plan: '/plan' }
-const tabNow = () => (Object.keys(PATHS) as Tab[]).find(k => PATHS[k] === location.pathname) ?? 'home'
-
 const savedLang = (): 0 | 1 => {
   try { const v = localStorage.getItem('my-money-lang'); if (v) return v === '1' ? 1 : 0 } catch { /* fall through */ }
   return navigator.language.startsWith('ar') ? 1 : 0
 }
 const Page = ({ children }: { children: ReactNode }) => <main className="grid min-h-dvh max-w-[480px]! content-center gap-4 pb-8!">{children}</main>
 
-export function App() {
-  const [L, setLang] = useState(savedLang)
-  const [store, setStore] = useState<Store | null>(() => (online ? null : localStore()))
-  const [cloud, setCloud] = useState<typeof import('./cloud') | null>(null)
-  const [signedOut, setSignedOut] = useState(false)
-  const [who, setWho] = useState<Who | null>(null)
-  const [err, setErr] = useState<Key | null>(null)
-  const { t } = lang(L)
 
+// ---------- Session: who is signed in ----------
+
+interface Session { L: 0 | 1; setL: (l: 0 | 1) => void; cloud: typeof import('./cloud') | null; ready: boolean; who: Who | null; store: Store | null; refresh: () => void; err: Key | null }
+const SessionCtx = createContext<Session>(null!)
+
+export function App() {
+  const [L, setL] = useState(savedLang)
+  const [cloud, setCloud] = useState<Session['cloud']>(null)
+  const [user, setUser] = useState<{ ready: boolean; who: Who | null; store: Store | null }>(() => (online ? { ready: false, who: null, store: null } : { ready: true, who: null, store: localStore() }))
+  const [err, setErr] = useState<Key | null>(null)
   useEffect(() => {
     document.documentElement.lang = L ? 'ar' : 'en'
     document.documentElement.dir = L ? 'rtl' : 'ltr'
-    document.title = t('title')
     try { localStorage.setItem('my-money-lang', String(L)) } catch { /* not kept */ }
   }, [L])
   useEffect(() => {
@@ -52,23 +51,44 @@ export function App() {
     import('./cloud').then(c => {
       if (!live) return
       setCloud(c)
-      off = c.onUser(u => { setSignedOut(!u); setWho(c.who()); setStore(u ? c.cloudStore(u.uid) : null) })
+      off = c.onUser(u => setUser({ ready: true, who: c.who(), store: u ? c.cloudStore(u.uid) : null }))
     }, () => setErr('loginerr'))
     return () => { live = false; off() }
   }, [])
+  // The name is saved just after the account is created, so it is read again then.
+  const refresh = () => setUser(u => (u.who && cloud ? { ...u, who: cloud.who() } : u))
+  return <SessionCtx value={{ L, setL, cloud, err, refresh, ...user }}><RouterProvider router={router} /></SessionCtx>
+}
 
-  if (store && who && cloud) return (
-    <Locked key={who.uid} uid={who.uid} L={L} leave={cloud.leave}>
-      <Records store={store} L={L} setL={setLang} leave={cloud.leave} who={who} confirmAgain={cloud.confirmAgain} />
-    </Locked>
-  )
-  if (store) return <Records store={store} L={L} setL={setLang} who={null} />
-  return (
-    <Page>
-      {signedOut && cloud ? <Login cloud={cloud} L={L} setL={setLang} onDone={() => setWho(cloud.who())} /> : !err && <p className="soft">{t('loading')}</p>}
-      <p className="err" role="alert">{err && t(err)}</p>
-    </Page>
-  )
+// ---------- Guards ----------
+
+const here = (l: { pathname: string; search: string }) => (l.pathname === '/' && !l.search ? '' : `?next=${encodeURIComponent(l.pathname + l.search)}`)
+const Loading = () => { const { L, err } = use(SessionCtx); const { t } = lang(L); return <Page>{err ? <p role="alert">{t(err)}</p> : <p className="soft">{t('loading')}</p>}</Page> }
+
+/** Sign-in pages are only for people who are signed out. */
+function GuestOnly({ mode }: { mode: Mode }) {
+  const s = use(SessionCtx)
+  const next = useSearchParams()[0].get('next')
+  const { t } = lang(s.L)
+  useEffect(() => { document.title = `${t(mode === 'reset' ? 'forgot' : mode)} · ${t('title')}` }, [mode, s.L])
+  if (!s.ready) return <Loading />
+  if (s.who || !online) return <Navigate to={safeNext(next)} replace />
+  return <Page><Login key={mode} mode={mode} cloud={s.cloud!} L={s.L} setL={s.setL} onDone={s.refresh} /></Page>
+}
+
+/** Everything else needs a signed-in person, and remembers the address they wanted. */
+function RequireAuth() {
+  const s = use(SessionCtx), loc = useLocation()
+  if (!s.ready) return <Loading />
+  if (!s.store) return <Navigate to={`/login${here(loc)}`} replace />
+  const app = <Records key={s.who?.uid ?? 'local'} store={s.store}><Outlet /></Records>
+  return s.who && s.cloud ? <Locked key={s.who.uid} uid={s.who.uid} L={s.L} leave={s.cloud.leave}>{app}</Locked> : app
+}
+
+/** The app opens only after the starting balance is entered. */
+function RequireSetup() {
+  const { d } = useApp(), loc = useLocation()
+  return d.meta ? <Outlet /> : <Navigate to={`/welcome${here(loc)}`} replace />
 }
 
 /** Covers the app until the device confirms its owner, when the lock is on. */
@@ -104,18 +124,23 @@ function Locked({ uid, L, leave, children }: { uid: string; L: 0 | 1; leave: () 
   )
 }
 
-function Records({ store, L, setL, leave, who, confirmAgain }: { store: Store; L: 0 | 1; setL: (l: 0 | 1) => void } & Pick<Ctx, 'leave' | 'who' | 'confirmAgain'>) {
+// ---------- Records: the data every screen uses ----------
+
+interface Toast { msg: Key; undo?: Op[] }
+const Start = createContext<{ start: (ops: Op[]) => void; net: boolean; toast: Toast | null; hide: () => void; undo: () => void }>(null!)
+type OverState = { bg?: Location } | null
+
+function Records({ store, children }: { store: Store; children: ReactNode }) {
+  const { L, setL, who, cloud } = use(SessionCtx)
+  const leave = cloud?.leave
   const [advice, setAdvice] = useState<Advice | null>(null)
   const [data, setData] = useState<Data | null>(null)
   const [failed, setFailed] = useState(false)
   const [net, setNet] = useState(navigator.onLine)
   const [now, setNow] = useState(today)
-  const [tab, setTab] = useState<Tab>(tabNow)
-  const [per, setPer] = useState<Period>('mon')
-  const [trx, setTrx] = useState<Trx>({ year: today().slice(0, 4), month: null, kind: 'all', q: '' })
-  const [modal, open] = useState<Modal | null>(null)
-  const [toast, setToast] = useState<{ msg: Key; undo?: Op[] } | null>(null)
+  const [toast, setToast] = useState<Toast | null>(null)
   const timer = useRef(0)
+  const navigate = useNavigate(), loc = useLocation()
   const { t } = lang(L)
 
   useEffect(() => store.subscribe(setData, () => setFailed(true)), [store])
@@ -126,12 +151,6 @@ function Records({ store, L, setL, leave, who, confirmAgain }: { store: Store; L
     document.addEventListener('visibilitychange', tick)
     return () => { clearInterval(id); for (const e of ['online', 'offline', 'focus']) removeEventListener(e, tick); document.removeEventListener('visibilitychange', tick) }
   }, [])
-
-  useEffect(() => {
-    const back = () => { setTab(tabNow()); open(null); setToast(null); setTrx({ year: today().slice(0, 4), month: null, kind: 'all', q: '' }) }
-    addEventListener('popstate', back)
-    return () => removeEventListener('popstate', back)
-  }, [])
   // Firestore retries without an error when its database is missing, so say something after a while.
   const [slow, setSlow] = useState(false)
   useEffect(() => {
@@ -140,60 +159,100 @@ function Records({ store, L, setL, leave, who, confirmAgain }: { store: Store; L
     return () => clearTimeout(id)
   }, [data, net])
 
-  const show = useCallback((x: { msg: Key; undo?: Op[] }) => {
+  const show = useCallback((x: Toast) => {
     setToast(x); clearTimeout(timer.current); timer.current = window.setTimeout(() => setToast(null), 6000)
   }, [])
   const save = (ops: Op[], msg: Key = 'saved') => {
     show({ msg, undo: msg === 'restored' ? undefined : inverse(data ?? emptyData(), ops) })
     store.apply(ops).catch(e => { console.error(e); show({ msg: 'saveerr' }) })
   }
-  const go = (n: Tab, f: Partial<Trx> = {}) => {
-    if (location.pathname !== PATHS[n]) history.pushState(null, '', PATHS[n])
-    setTab(n); setToast(null); setTrx({ year: now.slice(0, 4), month: null, kind: 'all', q: '', ...f }); scrollTo(0, 0)
+  const go: Ctx['go'] = (tab, query = {}, replace = false) => {
+    setToast(null)
+    const same = loc.pathname === PATHS[tab]
+    navigate({ pathname: PATHS[tab], search: toSearch(query) }, { replace, preventScrollReset: same, flushSync: true })
   }
-  const ctx: Ctx = { d: data ?? emptyData(), L, setL, now, save, open, go, leave, who, confirmAgain, advice, setAdvice }
+  // A form keeps the screen it was opened from in the history entry, so closing it is a step back.
+  const open: Ctx['open'] = path => {
+    const bg = (loc.state as OverState)?.bg
+    if (path) navigate(path, { state: { bg: bg ?? loc }, preventScrollReset: true })
+    else if (bg) navigate(-1)
+    else navigate(modalAt(loc.pathname, loc.search, data ?? emptyData())?.parent ?? '/', { replace: true })
+  }
 
   const out = leave && <button className="justify-self-start" onClick={() => leave().catch(() => location.reload())}>{t('logout')}</button>
   if (failed) return <Page><p role="alert">{t('loaderr')}</p>{out}</Page>
   if (!data) return <Page><p className="soft">{t(net ? 'loading' : 'waitnet')}</p>{net && slow && <><p role="alert">{t('slow')}</p>{out}</>}</Page>
-  if (!data.meta) return <AppCtx value={ctx}><Welcome start={ops => store.apply(ops).catch(() => setFailed(true))} /></AppCtx>
   return (
-    <AppCtx value={ctx}>
-      <header className="top"><div className="row">
-        <div><h1 className="break-words">{who?.name ? `${t('hello')}${L ? '،' : ','} ${who.name}` : t('title')}</h1><p className="soft">{t(!online ? 'local' : net ? 'synced' : 'offline')}</p></div>
-        <button className="icon flex-none" aria-label={t('settings')} onClick={() => open({ k: 'settings' })}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
-        </button>
-      </div></header>
-      <main>
-        {tab === 'home' && <Home openReport={p => { setPer(p); go('reports') }} />}
-        {tab === 'trx' && <Transactions f={trx} setF={setTrx} />}
-        {tab === 'reports' && <Reports per={per} setPer={setPer} />}
-        {tab === 'debts' && <Debts />}
-        {tab === 'exp' && <Expenses />}
-        {tab === 'own' && <Own />}
-        {tab === 'plan' && <Plan />}
-      </main>
-      <nav><div>
-        {(Object.keys(ICONS) as (keyof typeof ICONS)[]).map(k => (
-          <button key={k} aria-current={tab === k || ((tab === 'own' || tab === 'plan') && k === 'home') ? 'page' : undefined} onClick={() => go(k)}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[k]} /></svg>{t(k)}
-          </button>
-        ))}
-        <button className="plus" aria-label={t('add')} onClick={() => open({ k: 'tx' })}><svg viewBox="0 0 24 24" aria-hidden="true" className="size-[30px]! stroke-[2.4]!"><path d="M12 5v14M5 12h14" /></svg></button>
-      </div></nav>
-      {modal && <Dialog onClose={() => open(null)}><ModalBody m={modal} /></Dialog>}
-      {toast && <div className="toast" role="status"><span>{t(toast.msg)}</span>{toast.undo
-        ? <button onClick={() => { store.apply(toast.undo!).catch(() => show({ msg: 'saveerr' })); setToast(null) }}>{t('undo')}</button>
-        : <button onClick={() => setToast(null)}>{t('close')}</button>}</div>}
+    <AppCtx value={{ d: data, L, setL, now, save, open, go, leave, who, confirmAgain: cloud?.confirmAgain, advice, setAdvice }}>
+      <Start value={{
+        net, toast, hide: () => setToast(null),
+        undo: () => { if (toast?.undo) store.apply(toast.undo).catch(() => show({ msg: 'saveerr' })); setToast(null) },
+        start: ops => { store.apply(ops).catch(() => setFailed(true)) },
+      }}>{children}</Start>
     </AppCtx>
   )
 }
 
-function Welcome({ start }: { start: (ops: Op[]) => void }) {
-  const { t, L, setL } = useApp()
+// ---------- Screens ----------
+
+function Shell() {
+  const { d, t, L, who, open } = useApp()
+  const { net, toast, hide, undo } = use(Start)
+  const loc = useLocation()
+  const modal = modalAt(loc.pathname, loc.search, d)
+  const bg = (loc.state as OverState)?.bg
+  // Behind a form: the screen it was opened from, or its usual screen when the address was opened directly.
+  const screen = modal ? bg ?? { ...loc, pathname: modal.parent, search: '' } : loc
+  const tab = (Object.keys(PATHS) as Tab[]).find(k => PATHS[k] === (screen.pathname.replace(/\/+$/, '') || '/'))
+  useEffect(() => { document.title = tab && tab !== 'home' ? `${t(tab === 'trx' ? 'trxs' : tab)} · ${t('title')}` : t('title') }, [tab, L])
+  return (
+    <>
+      <header className="top"><div className="row">
+        <div><h1 className="break-words">{who?.name ? `${t('hello')}${L ? '،' : ','} ${who.name}` : t('title')}</h1><p className="soft">{t(!online ? 'local' : net ? 'synced' : 'offline')}</p></div>
+        <button className="icon flex-none" aria-label={t('settings')} onClick={() => open('/settings')}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
+        </button>
+      </div></header>
+      <main>
+        <Routes location={screen}>
+          <Route path={PATHS.home} element={<Home />} />
+          <Route path={PATHS.trx} element={<Transactions />} />
+          <Route path={PATHS.reports} element={<Reports />} />
+          <Route path={PATHS.debts} element={<Debts />} />
+          <Route path={PATHS.exp} element={<Expenses />} />
+          <Route path={PATHS.own} element={<Own />} />
+          <Route path={PATHS.plan} element={<Plan />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </main>
+      <nav><div>
+        {(Object.keys(ICONS) as (keyof typeof ICONS)[]).map(k => (
+          <Link key={k} to={PATHS[k]} onClick={hide} aria-current={tab === k || ((tab === 'own' || tab === 'plan') && k === 'home') ? 'page' : undefined}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[k]} /></svg>{t(k)}
+          </Link>
+        ))}
+        <button className="plus" aria-label={t('add')} onClick={() => open('/transactions/new')}><svg viewBox="0 0 24 24" aria-hidden="true" className="size-[30px]! stroke-[2.4]!"><path d="M12 5v14M5 12h14" /></svg></button>
+      </div></nav>
+      {/* Guard: an address for a record that does not exist goes to its list. */}
+      {modal && (modal.body ? <Dialog key={loc.pathname} onClose={() => open(null)}>{modal.body}</Dialog> : !bg && <Navigate to={modal.parent} replace />)}
+      {toast && <div className="toast" role="status"><span>{t(toast.msg)}</span>{toast.undo ? <button onClick={undo}>{t('undo')}</button> : <button onClick={hide}>{t('close')}</button>}</div>}
+    </>
+  )
+}
+
+function NotFound() {
+  const { t } = useApp()
+  return <section><h2>{t('nf')}</h2><p className="soft my-3">{t('nfp')}</p><Link className="inline-block rounded-xl bg-rose px-4 py-2.5 font-semibold text-[#2b0c17]" to="/">{t('tohome')}</Link></section>
+}
+
+/** Guard: only for people who have not entered a starting balance yet. */
+function Welcome() {
+  const { t, L, setL, d } = useApp()
+  const { start } = use(Start)
+  const next = useSearchParams()[0].get('next')
   const [v, setV] = useState<Record<Acc, string>>({ cash: '', bank: '', wallet: '' })
   const [bad, setBad] = useState(false)
+  if (d.meta) return <Navigate to={safeNext(next)} replace />
   return (
     <Page>
       <form noValidate className="grid gap-4" onSubmit={e => {
@@ -212,3 +271,19 @@ function Welcome({ start }: { start: (ops: Op[]) => void }) {
     </Page>
   )
 }
+
+// ---------- Addresses ----------
+
+const Root = () => <><Outlet /><ScrollRestoration getKey={l => (l.state as OverState)?.bg?.key ?? l.key} /></>
+const router = createBrowserRouter([{
+  element: <Root />,
+  children: [
+    { path: '/login', element: <GuestOnly mode="signin" /> },
+    { path: '/signup', element: <GuestOnly mode="signup" /> },
+    { path: '/forgot', element: <GuestOnly mode="reset" /> },
+    { element: <RequireAuth />, children: [
+      { path: '/welcome', element: <Welcome /> },
+      { element: <RequireSetup />, children: [{ path: '*', element: <Shell /> }] },
+    ] },
+  ],
+}])

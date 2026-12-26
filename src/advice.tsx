@@ -48,7 +48,7 @@ export function TopExpenses() {
       {rows.map(r => {
         const x = r.before == null ? 0 : r.v - r.before
         return (
-          <button className="cat" key={r.cat} onClick={() => go('trx', { q: catName(r.cat), kind: 'out' })}>
+          <button className="cat" key={r.cat} onClick={() => go('trx', { type: 'debit', cat: r.cat })}>
             <span className="row"><span className="break-words">{catName(r.cat)} <span className="soft">{Math.round(r.share * 100)}%</span></span><M n={r.v} /></span>
             <Meter v={r.v / max} />
             {known && <><span className="prev"><Meter v={r.before! / max} /></span>
@@ -78,7 +78,7 @@ export function Plan() {
           <div className="mt-4"><Meter v={net / goal} /></div>
           <p className="soft">{net >= goal ? t('goalok') : <><M n={goal - net} /> {t('goalgap')}</>}</p>
         </> : null}
-        <button className={goal ? 'mt-3' : 'main mt-2'} onClick={() => open({ k: 'goal' })}>{t(goal ? 'chgoal' : 'setgoal')}</button>
+        <button className={goal ? 'mt-3' : 'main mt-2'} onClick={() => open('/plan/goal')}>{t(goal ? 'chgoal' : 'setgoal')}</button>
       </section>
       <div className="two">
         <div>

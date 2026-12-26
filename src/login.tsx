@@ -1,13 +1,17 @@
 import { useState, type FormEvent } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { lang } from './ctx'
 import type { Key } from './i18n'
 
 type Cloud = typeof import('./cloud')
-type Mode = 'signin' | 'signup' | 'reset'
+export type Mode = 'signin' | 'signup' | 'reset'
+const PATH = { signin: '/login', signup: '/signup', reset: '/forgot' }
 
-export function Login({ cloud, L, setL, onDone }: { cloud: Cloud; L: 0 | 1; setL: (l: 0 | 1) => void; onDone: () => void }) {
+export function Login({ mode, cloud, L, setL, onDone }: { mode: Mode; cloud: Cloud; L: 0 | 1; setL: (l: 0 | 1) => void; onDone: () => void }) {
   const { t } = lang(L)
-  const [mode, setMode] = useState<Mode>('signin')
+  // next is kept while moving between the sign-in pages.
+  const next = useSearchParams()[0].get('next')
+  const to = (m: Mode) => ({ pathname: PATH[m], search: next ? `?next=${encodeURIComponent(next)}` : '' })
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [pass, setPass] = useState('')
@@ -16,7 +20,6 @@ export function Login({ cloud, L, setL, onDone }: { cloud: Cloud; L: 0 | 1; setL
   const [google, setGoogle] = useState(false)
   const [err, setErr] = useState<Key | null>(null)
   const [sent, setSent] = useState(false)
-  const to = (m: Mode) => { setMode(m); setErr(null); setSent(false); setPass('') }
   const run = async (f: () => Promise<unknown>) => {
     setBusy(true); setErr(null)
     try { await f(); onDone() } catch (e) { console.error(e); setErr(cloud.authError(e)) } finally { setBusy(false) }
@@ -38,7 +41,7 @@ export function Login({ cloud, L, setL, onDone }: { cloud: Cloud; L: 0 | 1; setL
     <>
       <h1 className="font-num text-5xl leading-tight font-semibold">{t('title')}</h1>
       <p>{t('loginp')}</p>
-      {mode !== 'reset' && <div className="seg">{(['signin', 'signup'] as const).map(m => <button key={m} type="button" aria-pressed={m === mode} onClick={() => to(m)}>{t(m)}</button>)}</div>}
+      {mode !== 'reset' && <div className="seg">{(['signin', 'signup'] as const).map(m => <Link key={m} to={to(m)} aria-current={m === mode ? 'page' : undefined}>{t(m)}</Link>)}</div>}
       {err && <p role="alert" className="rounded-xl border border-debit px-4 py-3">{t(err)}</p>}
       <form noValidate className="grid gap-3.5" onSubmit={submit}>
         {mode === 'signup' && <label>{t('yourname')}<input id="name" className="bg-panel" autoComplete="name" maxLength={60} value={name} onChange={e => setName(e.target.value)} /></label>}
@@ -53,9 +56,9 @@ export function Login({ cloud, L, setL, onDone }: { cloud: Cloud; L: 0 | 1; setL
         <button className="main disabled:opacity-40" disabled={busy}>{t(mode === 'reset' ? 'sendlink' : mode)}</button>
       </form>
       {mode === 'reset'
-        ? <button className="link justify-self-start" onClick={() => to('signin')}>{t('backin')}</button>
+        ? <Link className="py-2 text-rose justify-self-start" to={to('signin')}>{t('backin')}</Link>
         : <>
-            {mode === 'signin' && <button className="link justify-self-start" onClick={() => to('reset')}>{t('forgot')}</button>}
+            {mode === 'signin' && <Link className="py-2 text-rose justify-self-start" to={to('reset')}>{t('forgot')}</Link>}
             <p className="soft text-center">{t('or')}</p>
             <button disabled={busy} onClick={() => { setGoogle(true); void run(cloud.signIn).finally(() => setGoogle(false)) }}>{t(google ? 'wait' : 'login')}</button>
           </>}

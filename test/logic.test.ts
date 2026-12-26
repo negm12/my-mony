@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as g from '../src/logic'
+import { readReport, readTrx, safeNext, toSearch } from '../src/url'
 import { emptyData, type Data, type Tx } from '../src/types'
 
 const tx = (o: Partial<Tx>): Tx => ({ id: Math.random().toString(36), at: 0, date: '2026-12-10', type: 'out', amt: 100, cat: 'food', acc: 'cash', ...o })
@@ -77,5 +78,23 @@ describe('advice', () => {
     const s = JSON.stringify(g.aiSummary(d, now, x => x))
     for (const w of ['Ahmed', 'secret', 'cash', 'bank']) expect(s).not.toContain(w)
     expect(s).toContain('"iOwe":50')
+  })
+})
+
+describe('addresses', () => {
+  const p = (s: string) => new URLSearchParams(s)
+  it('filters survive a round trip', () => {
+    const f = { year: '2026', month: '12', type: 'debit' as const, cat: 'food', place: 'cash' as const, debt: '', q: 'قهوة & snacks' }
+    expect(readTrx(p(toSearch(f)))).toEqual(f)
+    expect(toSearch({ year: '', q: undefined })).toBe('')
+  })
+  it('bad values fall back', () => {
+    expect(readTrx(p('year=x&month=13&type=zzz&place=mars'))).toEqual({ year: '', month: '', type: '', cat: '', place: '', debt: '', q: '' })
+    for (const d of ['2026-02-31', '2099-01-01', 'x']) expect(readReport(p(`period=year&date=${d}`), '2026-12-10')).toEqual({ per: 'yr', at: '2026-12-10' })
+    expect(readReport(p('period=day&date=2026-12-01'), '2026-12-10')).toEqual({ per: 'day', at: '2026-12-01' })
+  })
+  it('sign-in returns only to this app', () => {
+    expect(safeNext('/reports?period=year')).toBe('/reports?period=year')
+    for (const v of [null, 'https://evil.com', '//evil.com', '/\\evil.com', 'javascript:1', '/login?next=/x']) expect(safeNext(v)).toBe('/')
   })
 })

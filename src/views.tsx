@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { useSearchParams } from 'react-router'
 import { TopExpenses, Why } from './advice'
-import { M, Meter, Nothing, S, Seg, TxRow, useApp, type Trx } from './ctx'
+import { M, Meter, Nothing, S, Seg, TxRow, useApp } from './ctx'
 import { LockOffer } from './forms'
 import type { Key } from './i18n'
 import * as g from './logic'
 import type { Period } from './logic'
-import type { Tx } from './types'
+import type { Acc, Tx } from './types'
+import { periodName, readReport, readTrx, type TrxFilter } from './url'
 
 function BalanceLine() {
   const { d, t, fd, now, cur } = useApp()
@@ -51,14 +53,14 @@ function BalanceLine() {
   )
 }
 
-export function Home({ openReport }: { openReport: (p: Period) => void }) {
+export function Home() {
   const { d, t, nm, fd, cur, now, go, open, L } = useApp()
   const bal = g.balance(d)
   const lost = g.byCat(g.inPeriod(d.tx, 'mon', now)).missing ?? 0
   const soon = g.plus(now, 14)
   const next = [
-    ...d.fixed.map(f => ({ key: f.id, date: g.fixedDue(d, f, now), name: nm(f.name), v: f.amt, k: 'out' as const, late: 'latef' as Key, pay: () => open({ k: 'tx', tx: { type: 'out', cat: f.cat, acc: f.acc, amt: f.amt, note: f.name, fid: f.id } }) })),
-    ...d.debts.filter(b => b.due && g.debtLeft(d, b) > 0).map(b => ({ key: b.id, date: b.due, name: b.who, v: g.debtLeft(d, b), k: b.dir === 'owe' ? ('out' as const) : ('in' as const), late: 'late' as Key, pay: () => open({ k: 'pay', debt: b }) })),
+    ...d.fixed.map(f => ({ key: f.id, date: g.fixedDue(d, f, now), name: nm(f.name), v: f.amt, k: 'out' as const, late: 'latef' as Key, pay: () => open(`/transactions/new?fixed=${f.id}`) })),
+    ...d.debts.filter(b => b.due && g.debtLeft(d, b) > 0).map(b => ({ key: b.id, date: b.due, name: b.who, v: g.debtLeft(d, b), k: b.dir === 'owe' ? ('out' as const) : ('in' as const), late: 'late' as Key, pay: () => open(`/debts/${b.id}/pay`) })),
   ].filter(x => x.date <= soon).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5)
   const periods: [Key, Period][] = [['today', 'day'], ['month', 'mon'], ['year', 'yr']]
   return (
@@ -71,7 +73,7 @@ export function Home({ openReport }: { openReport: (p: Period) => void }) {
           {periods.map(([k, p]) => {
             const l = g.inPeriod(d.tx, p, now)
             return (
-              <button key={p} onClick={() => openReport(p)}>
+              <button key={p} onClick={() => go('reports', { period: periodName(p) })}>
                 <span className="soft">{t(k)}</span>
                 <b><S n={g.total(l, 'out')} k="out" /></b>
                 <span className="soft">{t('spent')}<br /><S n={g.total(l, 'in')} k="in" /> {t('came')}</span>
@@ -84,7 +86,7 @@ export function Home({ openReport }: { openReport: (p: Period) => void }) {
       {lost > 0 && (
         <div className="alert row wrap">
           <div className="flex-[1_1_220px]"><b><M n={lost} /> {cur} {t('lost')}</b><p>{t('lostp')}</p></div>
-          <button onClick={() => open({ k: 'check' })}>{t('check')}</button>
+          <button onClick={() => open('/check')}>{t('check')}</button>
         </div>
       )}
       <div className="two"><TopExpenses /><Why per="mon" at={now} /></div>
@@ -107,7 +109,7 @@ export function Home({ openReport }: { openReport: (p: Period) => void }) {
             {g.ACCS.map(a => <li key={a}><div className="row"><span>{t(a)}</span><M n={g.balance(d, a)} /></div></li>)}
             <li><button onClick={() => go('own')}><span>{t('own')} {L ? '←' : '→'}<span className="soft">{t('net')}</span></span><M n={g.netWorth(d)} /></button></li>
           </ul>
-          {!lost && <button className="link" onClick={() => open({ k: 'check' })}>{t('check')}</button>}
+          {!lost && <button className="link" onClick={() => open('/check')}>{t('check')}</button>}
         </section>
         <section>
           <h2>{t('recent')}</h2>
@@ -121,36 +123,62 @@ export function Home({ openReport }: { openReport: (p: Period) => void }) {
   )
 }
 
-export function Transactions({ f, setF }: { f: Trx; setF: (f: Trx) => void }) {
-  const { d, t, fd, nm, now, txName } = useApp()
-  const years = [...new Set([...d.tx.map(x => x.date.slice(0, 4)), now.slice(0, 4)])].sort().reverse()
-  const year = years.includes(f.year) ? f.year : years[0]
-  const q = f.q.trim().toLowerCase()
-  const list = g.newest(d.tx.filter(x =>
-    x.date.startsWith(year) &&
-    (f.kind === 'all' || (f.kind === 'debts' ? x.cat === 'debt' : x.type === f.kind && !x.nb)) &&
+export function Transactions() {
+  const { d, t, fd, nm, now, txName, catName, go } = useApp()
+  const f = readTrx(useSearchParams()[0])
+  const years = [...new Set([...d.tx.map(x => x.date.slice(0, 4)), now.slice(0, 4), ...(f.year ? [f.year] : [])])].sort().reverse()
+  const year = f.year || years[0]
+  // Each change is a new step in the history, so Back returns to the previous search.
+  const set = (p: Partial<TrxFilter>, replace = false) => go('trx', { ...f, month: '', ...p }, replace)
+
+  // Typing stays instant; the address follows once the person pauses, as one history step per search.
+  const [text, setText] = useState(f.q)
+  const wrote = useRef(f.q), timer = useRef(0)
+  useEffect(() => { if (f.q !== wrote.current) { wrote.current = f.q; setText(f.q) } }, [f.q])
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const type = (v: string) => {
+    setText(v); clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => {
+      if (location.pathname !== '/transactions') return // a form was opened meanwhile
+      wrote.current = v; set({ q: v }, !!f.q && !!v)
+    }, 300)
+  }
+  const q = text.trim().toLowerCase()
+  const inYear = d.tx.filter(x => x.date.startsWith(year))
+  const cats = [...new Set([...inYear.map(x => x.cat), f.cat])].filter(Boolean).map(id => ({ id, name: catName(id) })).sort((a, b) => a.name.localeCompare(b.name))
+  const debt = d.debts.find(b => b.id === f.debt)
+  const list = g.newest(inYear.filter(x =>
+    (!f.type || (f.type === 'debts' ? x.cat === 'debt' : x.type === (f.type === 'debit' ? 'out' : 'in') && !x.nb)) &&
+    (!f.cat || x.cat === f.cat) && (!f.place || x.acc === f.place || x.to === f.place) && (!f.debt || x.did === f.debt) &&
     (!q || `${txName(x)} ${t(x.acc)} ${x.to ? t(x.to) : ''} ${nm(x.note)} ${x.amt / 100}`.toLowerCase().includes(q))))
   const months = Object.entries(Object.groupBy(list, x => x.date.slice(0, 7))) as [string, Tx[]][]
   const net = g.flow(list, 'in') - g.flow(list, 'out')
   return (
     <section className="mt-5!">
       <h2>{t('trxs')}</h2>
-      <div className="years">{years.map(y => <button key={y} aria-pressed={y === year} onClick={() => setF({ ...f, year: y, month: null })}>{y}</button>)}</div>
+      <div className="years">{years.map(y => <button key={y} aria-pressed={y === year} onClick={() => set({ year: y })}>{y}</button>)}</div>
       <div className="three mt-4 mb-2">
         <div><span className="soft">{t('credit')}</span><b><S n={g.flow(list, 'in')} k="in" /></b></div>
         <div><span className="soft">{t('debit')}</span><b><S n={g.flow(list, 'out')} k="out" /></b></div>
         <div><span className="soft">{t('net1')}</span><b><M n={net} /></b></div>
       </div>
       <p className="soft mb-4">{t('trxnote')}</p>
-      <Seg v={f.kind} items={[['all', t('all')], ['out', t('debit')], ['in', t('credit')], ['debts', t('debts')]]} on={kind => setF({ ...f, kind, month: null })} />
-      <input type="search" className="mt-3 bg-panel" placeholder={t('search')} aria-label={t('search')} value={f.q} onChange={e => setF({ ...f, q: e.target.value, month: null })} />
+      <Seg v={f.type || 'all'} items={[['all', t('all')], ['debit', t('debit')], ['credit', t('credit')], ['debts', t('debts')]]} on={k => set({ type: k === 'all' ? '' : k })} />
+      <input type="search" id="q" className="mt-3 bg-panel" placeholder={t('search')} aria-label={t('search')} value={text} onChange={e => type(e.target.value)} />
+      <div className="pair mt-3">
+        <select id="cat" className="bg-panel" aria-label={t('type')} value={f.cat} onChange={e => set({ cat: e.target.value })}><option value="">{t('allcats')}</option>{cats.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        <select id="place" className="bg-panel" aria-label={t('place')} value={f.place} onChange={e => set({ place: e.target.value as Acc | '' })}><option value="">{t('allplaces')}</option>{g.ACCS.map(a => <option key={a} value={a}>{t(a)}</option>)}</select>
+      </div>
+      {(f.type || f.cat || f.place || f.debt || text) && (
+        <div className="row mt-2"><span className="break-words">{debt && `${t('debt')}: ${debt.who}`}</span><button className="link flex-none" onClick={() => { clearTimeout(timer.current); wrote.current = ''; setText(''); go('trx', { year: f.year }) }}>{t('clearf')}</button></div>
+      )}
       <ul>
         {months.map(([k, a], i) => {
-          const on = f.month == null ? (q ? i < 3 : i === 0) : f.month === k
+          const on = f.month ? f.month === k.slice(5) : q ? i < 3 : i === 0
           const days = Object.entries(Object.groupBy(a, x => x.date)) as [string, Tx[]][]
           return (
             <li className="mon" key={k}>
-              <button className="mh" aria-expanded={on} onClick={() => setF({ ...f, month: on ? '' : k })}>
+              <button className="mh" aria-expanded={on} onClick={() => set({ month: on ? 'none' : k.slice(5) })}>
                 <span><b>{fd(k + '-01', { month: 'long' })}</b><span className="soft">{a.length === 1 ? t('one') : `${a.length} ${t('recs')}`}</span></span>
                 <span><S n={g.flow(a, 'in')} k="in" /><S n={g.flow(a, 'out')} k="out" /></span>
               </button>
@@ -170,11 +198,13 @@ export function Transactions({ f, setF }: { f: Trx; setF: (f: Trx) => void }) {
   )
 }
 
-export function Reports({ per, setPer }: { per: Period; setPer: (p: Period) => void }) {
-  const { d, t, fd, cur, now, L, open, catName } = useApp()
-  const [raw, setAt] = useState(now)
-  const [pick, setPick] = useState<number | null>(null)
-  const at = raw > now ? now : raw
+export function Reports() {
+  const { d, t, fd, cur, now, L, open, go, catName } = useApp()
+  const { per, at } = readReport(useSearchParams()[0], now)
+  // The chosen bar belongs to one period, so it resets when the address changes.
+  const [picked, setPicked] = useState<{ key: string; k: number } | null>(null)
+  const key = per + at, pick = picked?.key === key ? picked.k : null
+  const setPick = (k: number) => setPicked({ key, k })
   const isNow = g.samePeriod(per, at, now)
   const l = g.inPeriod(d.tx, per, at)
   const out = g.total(l, 'out'), inc = g.total(l, 'in')
@@ -200,12 +230,12 @@ export function Reports({ per, setPer }: { per: Period; setPer: (p: Period) => v
   const small = g.spending(l).filter(x => x.amt < 100_00)
   const prev = g.compare(d, per, at, now).prev, before = prev ? g.total(prev, 'out') : 0
   const change = before ? Math.round((out / before - 1) * 100) : null
-  const step = (n: number) => { setAt(g.shift(per, at, n)); setPick(null) }
+  const step = (n: number) => { const to = g.shift(per, at, n); go('reports', { period: periodName(per), date: g.samePeriod(per, to, now) ? '' : to }) }
   const label = fd(at, per === 'day' ? { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' } : per === 'mon' ? { month: 'long', year: 'numeric' } : { year: 'numeric' })
   return (
     <>
       <section className="mt-5!">
-        <Seg v={per} items={[['day', t('day')], ['mon', t('mon')], ['yr', t('yr')]]} on={p => { setPer(p); setAt(now); setPick(null) }} />
+        <Seg v={per} items={[['day', t('day')], ['mon', t('mon')], ['yr', t('yr')]]} on={p => go('reports', { period: periodName(p) })} />
         <div className="row my-4">
           <button onClick={() => step(-1)} aria-label={t('prev')}>{L ? '→' : '←'}</button>
           <h2>{label}</h2>
@@ -242,7 +272,7 @@ export function Reports({ per, setPer }: { per: Period; setPer: (p: Period) => v
           {rows.map(([c, v]) => {
             const cat = d.cats.find(x => x.id === c), b = per === 'mon' ? cat?.budget ?? 0 : 0, over = b > 0 && v > b
             return (
-              <button className="cat" key={c} onClick={() => (c === 'missing' ? open({ k: 'check' }) : cat && open({ k: 'cat', cat }))}>
+              <button className="cat" key={c} onClick={() => (c === 'missing' ? open('/check') : cat && open(`/expenses/types/${c}`))}>
                 <span className="row"><span>{catName(c)}</span><M n={v} /></span>
                 <Meter v={v / (b || top)} over={over || c === 'missing'} />
                 {b > 0 && <span className="soft">{over ? <>{t('over')} <M n={v - b} /></> : <><M n={b - v} /> {t('leftb')} {t('of')} <M n={b} /></>}</span>}
@@ -274,7 +304,7 @@ export function Debts() {
       <section className="mt-5!">
         <div className="pair">{dirs.map(k => <div key={k}><p className="soft">{t(k)}</p><p className={`big text-[clamp(34px,10vw,64px)]! ${k === 'owe' ? 'out' : 'in'}`}><M n={g.debtSum(d, k)} /></p></div>)}</div>
         <p className="soft my-4">{t('debtnote')}</p>
-        <button className="main" onClick={() => open({ k: 'debt' })}>{t('adddebt')}</button>
+        <button className="main" onClick={() => open('/debts/new')}>{t('adddebt')}</button>
       </section>
       <div className="two">
         {dirs.map(k => {
@@ -292,9 +322,9 @@ export function Debts() {
                       <Meter v={paid / (all || 1)} />
                       <div className="row">
                         <span className="soft"><M n={paid} /> {t('paid')} {t('of')} <M n={all} />{left > 0 && b.due && <><br /><span className={late ? 'out' : ''}>{t(late ? 'late' : 'due')} {fd(b.due)}</span></>}</span>
-                        {left > 0 ? <button onClick={() => open({ k: 'pay', debt: b })}>{t('pay')}</button> : <span className="in">{t('settled')}</span>}
+                        {left > 0 ? <button onClick={() => open(`/debts/${b.id}/pay`)}>{t('pay')}</button> : <span className="in">{t('settled')}</span>}
                       </div>
-                      <button className="link" onClick={() => go('trx', { kind: 'debts', q: b.who, year: g.newest(txs)[0]?.date.slice(0, 4) })}>{t('trxs')} ({txs.length})</button>
+                      <button className="link" onClick={() => go('trx', { debt: b.id, year: g.newest(txs)[0]?.date.slice(0, 4) })}>{t('trxs')} ({txs.length})</button>
                     </li>
                   )
                 })}
@@ -330,14 +360,14 @@ export function Expenses() {
           {cats.map(c => {
             const v = by[c.id] ?? 0, over = c.budget > 0 && v > c.budget
             return (
-              <button className="cat" key={c.id} onClick={() => open({ k: 'cat', cat: c })}>
+              <button className="cat" key={c.id} onClick={() => open(`/expenses/types/${c.id}`)}>
                 <span className="row"><span className="break-words">{nm(c.name)}</span><M n={v} /></span>
                 {c.budget > 0 && <Meter v={v / c.budget} over={over} />}
                 <span className="soft">{!c.budget ? t('nobud') : over ? <>{t('over')} <M n={v - c.budget} /></> : <><M n={c.budget - v} /> {t('leftb')} {t('of')} <M n={c.budget} /></>}</span>
               </button>
             )
           })}
-          <button className="main mt-3" onClick={() => open({ k: 'cat' })}>{t('addtype')}</button>
+          <button className="main mt-3" onClick={() => open('/expenses/types/new')}>{t('addtype')}</button>
         </section>
         <section>
           <h2>{t('fixed')}</h2>
@@ -346,17 +376,17 @@ export function Expenses() {
               const paid = g.fixedPaid(d, f, now), due = g.fixedDue(d, f, now), late = due < now
               return (
                 <li key={f.id}><div className="row p-0!">
-                  <button className="flex-1 bg-transparent px-0 py-3 text-start" onClick={() => open({ k: 'fixed', fixed: f })}>
+                  <button className="flex-1 bg-transparent px-0 py-3 text-start" onClick={() => open(`/expenses/fixed/${f.id}`)}>
                     <span className="break-words">{nm(f.name)}<span className={`soft ${late ? 'out' : ''}`}>{t(paid ? 'recd' : late ? 'latef' : 'due')} {fd(due)}</span></span>
                   </button>
                   <S n={f.amt} k="out" />
-                  {!paid && <button onClick={() => open({ k: 'tx', tx: { type: 'out', cat: f.cat, acc: f.acc, amt: f.amt, note: f.name, fid: f.id } })}>{t('payb')}</button>}
+                  {!paid && <button onClick={() => open(`/transactions/new?fixed=${f.id}`)}>{t('payb')}</button>}
                 </div></li>
               )
             })}
             {!d.fixed.length && <Nothing />}
           </ul>
-          <button className="main mt-4" onClick={() => open({ k: 'fixed' })}>{t('addfix')}</button>
+          <button className="main mt-4" onClick={() => open('/expenses/fixed/new')}>{t('addfix')}</button>
         </section>
       </div>
     </>
@@ -377,8 +407,8 @@ export function Own() {
       </section>
       <section>
         <h2>{t('assets')}</h2>
-        <ul>{d.assets.map(a => <li key={a.id}><button onClick={() => open({ k: 'asset', asset: a })}><span className="break-words">{nm(a.name)}</span><M n={a.val} /></button></li>)}{!d.assets.length && <Nothing />}</ul>
-        <button className="main mt-4" onClick={() => open({ k: 'asset' })}>{t('addasset')}</button>
+        <ul>{d.assets.map(a => <li key={a.id}><button onClick={() => open(`/own/${a.id}`)}><span className="break-words">{nm(a.name)}</span><M n={a.val} /></button></li>)}{!d.assets.length && <Nothing />}</ul>
+        <button className="main mt-4" onClick={() => open('/own/new')}>{t('addasset')}</button>
       </section>
     </>
   )
