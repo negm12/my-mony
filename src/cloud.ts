@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app'
 import {
   EmailAuthProvider, GoogleAuthProvider, TotpMultiFactorGenerator, createUserWithEmailAndPassword, getAuth, getMultiFactorResolver, getRedirectResult,
-  multiFactor, onAuthStateChanged, reauthenticateWithCredential, reauthenticateWithPopup, reload, sendEmailVerification, sendPasswordResetEmail,
+  multiFactor, onAuthStateChanged, reauthenticateWithCredential, reauthenticateWithPopup, reauthenticateWithRedirect, reload, sendEmailVerification, sendPasswordResetEmail,
   signInWithEmailAndPassword, signInWithPopup, signInWithRedirect, signOut, updateProfile, type MultiFactorError, type MultiFactorResolver, type TotpSecret, type User,
 } from 'firebase/auth'
 import {
@@ -59,6 +59,7 @@ export const returned = () => getRedirectResult(auth)
 export const refreshUser = async () => { await reload(auth.currentUser!); await auth.currentUser!.getIdToken(true) }
 export const confirmMe = (pass?: string) => {
   const u = auth.currentUser!
+  if (pass == null && sameWindow()) return reauthenticateWithRedirect(u, new GoogleAuthProvider())
   return pass == null ? reauthenticateWithPopup(u, new GoogleAuthProvider()) : reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email!, pass))
 }
 export const newSecret = async () => {
@@ -102,8 +103,18 @@ export const authError = (e: unknown): Key => {
   }
 }
 
+/** Sign-in works only when the page and Firebase's login page share an address, so other addresses of this app send people here. */
+export const mainAddress = () =>
+  location.hostname.endsWith('.web.app') && location.hostname !== firebaseConfig.authDomain ? `https://${firebaseConfig.authDomain}${location.pathname}${location.search}` : null
+
+/** An installed app or phone browser opens the Google window apart from this page, and the answer gets lost. There, Google opens in this same window. */
+const sameWindow = () =>
+  location.hostname === firebaseConfig.authDomain &&
+  (matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent))
+
 export const signIn = async () => {
   const google = new GoogleAuthProvider()
+  if (sameWindow()) return signInWithRedirect(auth, google)
   try {
     await signInWithPopup(auth, google)
   } catch (e) {

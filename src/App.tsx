@@ -79,6 +79,9 @@ function GuestOnly({ mode }: { mode: Mode }) {
   useEffect(() => { document.title = `${t(mode === 'reset' ? 'forgot' : mode === 'code' ? 'enterc' : mode)} · ${t('title')}` }, [mode, s.L])
   if (online && (!s.ready || !s.cloud)) return <Loading />
   if (s.who || !online) return <Navigate to={safeNext(next)} replace />
+  // Guest records belong to the address they were made on, so those people stay.
+  const main = s.cloud!.mainAddress()
+  if (main && !guestData()) { location.replace(main); return <Loading /> }
   // Guard: the code page is only for a sign-in that is waiting for a code.
   if (mode === 'code' && !s.cloud!.codeNeeded()) return <Navigate to={`/login${next ? `?next=${encodeURIComponent(next)}` : ''}`} replace />
   return <Page><Login key={mode} mode={mode} cloud={s.cloud!} L={s.L} setL={s.setL} onDone={s.refresh} beGuest={s.beGuest} /></Page>
