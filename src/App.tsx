@@ -97,24 +97,38 @@ function Locked({ uid, L, leave, children }: { uid: string; L: 0 | 1; leave: () 
   const [shut, setShut] = useState(() => hasLock(uid))
   const [opened, setOpened] = useState(!shut)
   const [msg, setMsg] = useState<Key | null>(null)
+  const busy = useRef(false), left = useRef(0)
+  // auto: the app asked by itself. If the phone refuses or it is cancelled, the button is still there, so no error.
+  const open = useCallback(async (auto = false) => {
+    if (busy.current) return
+    busy.current = true
+    setMsg(null)
+    // Browsers refuse the check until the page has focus, which can come just after it appears.
+    if (auto && !document.hasFocus()) await new Promise(r => { addEventListener('focus', r, { once: true }); setTimeout(r, 1000) })
+    const ok = await unlock(uid).catch(() => false)
+    busy.current = false
+    // The phone's own prompt can hide the page; that is not leaving the app.
+    if (ok) { left.current = 0; setShut(false); setOpened(true) } else if (!auto) setMsg('lockerr')
+  }, [uid])
+  // Ask for the fingerprint as soon as the lock screen shows.
+  useEffect(() => { if (shut && !document.hidden) void open(true) }, [shut, open])
   useEffect(() => {
-    let away = 0
     const f = () => {
-      if (document.hidden) away = Date.now()
-      else if (away && Date.now() - away > 60_000 && hasLock(uid)) setShut(true)
+      const away = left.current
+      if (document.hidden) { left.current = Date.now(); return }
+      left.current = 0
+      // A few seconds are allowed, so a passing notification does not lock the app.
+      if (away && Date.now() - away > 5_000 && hasLock(uid)) { setShut(true); void open(true) }
+      else if (!away && shut) void open(true) // started in the background
     }
     document.addEventListener('visibilitychange', f)
     return () => document.removeEventListener('visibilitychange', f)
-  }, [uid])
-  const open = async () => {
-    setMsg(null)
-    if (await unlock(uid).catch(() => false)) { setShut(false); setOpened(true) } else setMsg('lockerr')
-  }
+  }, [uid, open, shut])
   return (
     <>
       {shut && <Page>
         <h1 className="font-num text-5xl leading-tight font-semibold">{t('locked')}</h1>
-        <button className="main" onClick={open}>{t('unlock')}</button>
+        <button className="main" onClick={() => void open()}>{t('unlock')}</button>
         <p className="err" role="alert">{msg && t(msg)}</p>
         <button className="link justify-self-start" onClick={() => leave().catch(() => setMsg('unsynced'))}>{t('logout')}</button>
       </Page>}
