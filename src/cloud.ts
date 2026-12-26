@@ -121,7 +121,7 @@ export const leave = async () => {
   await signOut(auth)
   await terminate(db)
   await clearIndexedDbPersistence(db).catch(() => {})
-  location.reload()
+  location.replace('/')
 }
 
 export const cloudStore = (uid: string): Store => {

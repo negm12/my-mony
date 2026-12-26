@@ -3,12 +3,13 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { lang } from './ctx'
 import { CodeForm } from './twostep'
 import type { Key } from './i18n'
+import { safeNext } from './url'
 
 type Cloud = typeof import('./cloud')
 export type Mode = 'signin' | 'signup' | 'reset' | 'code'
 const PATH = { code: '/verify', signin: '/login', signup: '/signup', reset: '/forgot' }
 
-export function Login({ mode, cloud, L, setL, onDone }: { mode: Mode; cloud: Cloud; L: 0 | 1; setL: (l: 0 | 1) => void; onDone: () => void }) {
+export function Login({ mode, cloud, L, setL, onDone, beGuest }: { mode: Mode; cloud: Cloud; L: 0 | 1; setL: (l: 0 | 1) => void; onDone: () => void; beGuest: () => void }) {
   const { t } = lang(L)
   // next is kept while moving between the sign-in pages.
   const next = useSearchParams()[0].get('next')
@@ -78,6 +79,8 @@ export function Login({ mode, cloud, L, setL, onDone }: { mode: Mode; cloud: Clo
             {mode === 'signin' && <Link className="py-2 text-rose justify-self-start" to={to('reset')}>{t('forgot')}</Link>}
             <p className="soft text-center">{t('or')}</p>
             <button disabled={busy} onClick={() => { setGoogle(true); void run(cloud.signIn).finally(() => setGoogle(false)) }}>{t(google ? 'wait' : 'login')}</button>
+            <button disabled={busy} onClick={() => { beGuest(); void navigate(safeNext(next), { replace: true }) }}>{t('guest')}</button>
+            <p className="soft -mt-2 text-center">{t('guestp')}</p>
           </>}
       <button className="link justify-self-start" onClick={() => setL(L ? 0 : 1)}>{L ? 'English' : 'عربي'}</button>
     </>

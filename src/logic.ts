@@ -174,6 +174,12 @@ export const applyOps = (d: Data, ops: Op[]): Data => {
   n.cats = [...n.cats].sort((a, b) => a.ord - b.ord)
   return n
 }
+/** Moves guest records into an account. An account already in use keeps its own starting balance and expense types. */
+export const guestOps = (guest: Data, mine: Data): Op[] => {
+  const fresh = !mine.meta
+  const ops = LISTS.flatMap(c => guest[c].filter(v => fresh || c !== 'cats' || !mine.cats.some(x => x.id === v.id)).map(v => ({ c, id: v.id, v }) as Op))
+  return fresh && guest.meta ? [...ops, { c: 'meta', id: 'meta', v: guest.meta }] : ops
+}
 export const defaultCats = (): Cat[] => DEFAULT_CATS.map((id, i) => ({ id, name: [...T[id]], budget: 0, ord: id === 'other' ? 1e15 : i }))
 
 const isInt = (n: unknown) => Number.isSafeInteger(n)

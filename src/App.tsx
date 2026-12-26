@@ -9,8 +9,8 @@ import { Dialog, InitFields, modalAt, readInit } from './forms'
 import type { Key } from './i18n'
 import { hasLock, unlock } from './lock'
 import { Login, type Mode } from './login'
-import { defaultCats, inverse, today } from './logic'
-import { localStore, type Store } from './store'
+import { defaultCats, guestOps, inverse, today } from './logic'
+import { clearGuestData, endGuest, guestData, isGuest, localStore, startGuest, type Store } from './store'
 import { emptyData, type Acc, type Data, type Op } from './types'
 import { PATHS, safeNext, toSearch, type Tab } from './url'
 import { Debts, Expenses, Home, Own, Reports, Transactions } from './views'
@@ -32,13 +32,13 @@ const Page = ({ children }: { children: ReactNode }) => <main className="grid mi
 
 // ---------- Session: who is signed in ----------
 
-interface Session { L: 0 | 1; setL: (l: 0 | 1) => void; cloud: typeof import('./cloud') | null; ready: boolean; who: Who | null; store: Store | null; refresh: () => void; err: Key | null }
+interface Session { L: 0 | 1; setL: (l: 0 | 1) => void; cloud: typeof import('./cloud') | null; ready: boolean; who: Who | null; store: Store | null; refresh: () => void; beGuest: () => void; err: Key | null }
 const SessionCtx = createContext<Session>(null!)
 
 export function App() {
   const [L, setL] = useState(savedLang)
   const [cloud, setCloud] = useState<Session['cloud']>(null)
-  const [user, setUser] = useState<{ ready: boolean; who: Who | null; store: Store | null }>(() => (online ? { ready: false, who: null, store: null } : { ready: true, who: null, store: localStore() }))
+  const [user, setUser] = useState<{ ready: boolean; who: Who | null; store: Store | null }>(() => (online && !isGuest() ? { ready: false, who: null, store: null } : { ready: true, who: null, store: localStore() }))
   const [err, setErr] = useState<Key | null>(null)
   useEffect(() => {
     document.documentElement.lang = L ? 'ar' : 'en'
@@ -51,13 +51,17 @@ export function App() {
     import('./cloud').then(c => {
       if (!live) return
       setCloud(c)
-      off = c.onUser(u => setUser({ ready: true, who: c.who(), store: u ? c.cloudStore(u.uid) : null }))
+      off = c.onUser(u => {
+        if (u) { endGuest(); setUser({ ready: true, who: c.who(), store: c.cloudStore(u.uid) }) }
+        else if (!isGuest()) setUser({ ready: true, who: null, store: null })
+      })
     }, () => setErr('loginerr'))
     return () => { live = false; off() }
   }, [])
   // The name is saved just after the account is created, so it is read again then.
   const refresh = () => setUser(u => (u.who && cloud ? { ...u, who: cloud.who() } : u))
-  return <SessionCtx value={{ L, setL, cloud, err, refresh, ...user }}><RouterProvider router={router} /></SessionCtx>
+  const beGuest = () => { startGuest(); setUser({ ready: true, who: null, store: localStore() }) }
+  return <SessionCtx value={{ L, setL, cloud, err, refresh, beGuest, ...user }}><RouterProvider router={router} /></SessionCtx>
 }
 
 // ---------- Guards ----------
@@ -65,20 +69,20 @@ export function App() {
 const here = (l: { pathname: string; search: string }) => (l.pathname === '/' && !l.search ? '' : `?next=${encodeURIComponent(l.pathname + l.search)}`)
 const Loading = () => { const { L, err } = use(SessionCtx); const { t } = lang(L); return <Page>{err ? <p role="alert">{t(err)}</p> : <p className="soft">{t('loading')}</p>}</Page> }
 
-/** Sign-in pages are only for people who are signed out. */
+/** Sign-in pages are for people who are signed out, and for guests who want an account. */
 function GuestOnly({ mode }: { mode: Mode }) {
   const s = use(SessionCtx)
   const next = useSearchParams()[0].get('next')
   const { t } = lang(s.L)
   useEffect(() => { document.title = `${t(mode === 'reset' ? 'forgot' : mode === 'code' ? 'enterc' : mode)} · ${t('title')}` }, [mode, s.L])
-  if (!s.ready) return <Loading />
+  if (online && (!s.ready || !s.cloud)) return <Loading />
   if (s.who || !online) return <Navigate to={safeNext(next)} replace />
   // Guard: the code page is only for a sign-in that is waiting for a code.
   if (mode === 'code' && !s.cloud!.codeNeeded()) return <Navigate to={`/login${next ? `?next=${encodeURIComponent(next)}` : ''}`} replace />
-  return <Page><Login key={mode} mode={mode} cloud={s.cloud!} L={s.L} setL={s.setL} onDone={s.refresh} /></Page>
+  return <Page><Login key={mode} mode={mode} cloud={s.cloud!} L={s.L} setL={s.setL} onDone={s.refresh} beGuest={s.beGuest} /></Page>
 }
 
-/** Everything else needs a signed-in person, and remembers the address they wanted. */
+/** Everything else needs a signed-in person or a guest, and remembers the address they wanted. */
 function RequireAuth() {
   const s = use(SessionCtx), loc = useLocation()
   if (!s.ready) return <Loading />
@@ -143,7 +147,7 @@ function Locked({ uid, L, leave, children }: { uid: string; L: 0 | 1; leave: () 
 // ---------- Records: the data every screen uses ----------
 
 interface Toast { msg: Key; undo?: Op[] }
-const Start = createContext<{ start: (ops: Op[]) => void; net: boolean; toast: Toast | null; hide: () => void; undo: () => void }>(null!)
+const Start = createContext<{ adopt: () => void; start: (ops: Op[]) => void; net: boolean; toast: Toast | null; hide: () => void; undo: () => void }>(null!)
 type OverState = { bg?: Location } | null
 
 function Records({ store, children }: { store: Store; children: ReactNode }) {
@@ -182,6 +186,11 @@ function Records({ store, children }: { store: Store; children: ReactNode }) {
     show({ msg, undo: msg === 'restored' ? undefined : inverse(data ?? emptyData(), ops) })
     store.apply(ops).catch(e => { console.error(e); show({ msg: 'saveerr' }) })
   }
+  // Records are cleared from this browser only after the account has them.
+  const adopt = () => {
+    const old = guestData()
+    if (old) store.apply(guestOps(old, data ?? emptyData())).then(clearGuestData, e => { console.error(e); show({ msg: 'saveerr' }) })
+  }
   const go: Ctx['go'] = (tab, query = {}, replace = false) => {
     setToast(null)
     const same = loc.pathname === PATHS[tab]
@@ -199,9 +208,9 @@ function Records({ store, children }: { store: Store; children: ReactNode }) {
   if (failed) return <Page><p role="alert">{t('loaderr')}</p>{out}</Page>
   if (!data) return <Page><p className="soft">{t(net ? 'loading' : 'waitnet')}</p>{net && slow && <><p role="alert">{t('slow')}</p>{out}</>}</Page>
   return (
-    <AppCtx value={{ d: data, L, setL, now, save, open, go, leave, who, cloud, refresh, advice, setAdvice }}>
+    <AppCtx value={{ d: data, L, setL, now, save, open, go, leave, who, cloud, refresh, adopt, advice, setAdvice }}>
       <Start value={{
-        net, toast, hide: () => setToast(null),
+        adopt, net, toast, hide: () => setToast(null),
         undo: () => { if (toast?.undo) store.apply(toast.undo).catch(() => show({ msg: 'saveerr' })); setToast(null) },
         start: ops => { store.apply(ops).catch(() => setFailed(true)) },
       }}>{children}</Start>
@@ -224,7 +233,7 @@ function Shell() {
   return (
     <>
       <header className="top"><div className="row">
-        <div><h1 className="break-words">{who?.name ? `${t('hello')}${L ? '،' : ','} ${who.name}` : t('title')}</h1><p className="soft">{t(!online ? 'local' : net ? 'synced' : 'offline')}</p></div>
+        <div><h1 className="break-words">{who?.name ? `${t('hello')}${L ? '،' : ','} ${who.name}` : t('title')}</h1><p className="soft">{t(!online ? 'local' : !who ? 'guestn' : net ? 'synced' : 'offline')}</p></div>
         <button className="icon flex-none" aria-label={t('settings')} onClick={() => open('/settings')}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></svg>
         </button>
@@ -264,13 +273,16 @@ function NotFound() {
 /** Guard: only for people who have not entered a starting balance yet. */
 function Welcome() {
   const { t, L, setL, d } = useApp()
-  const { start } = use(Start)
+  const { start, adopt } = use(Start)
+  const { who } = useApp()
+  const [old] = useState(() => !!who && !!guestData())
   const next = useSearchParams()[0].get('next')
   const [v, setV] = useState<Record<Acc, string>>({ cash: '', bank: '', wallet: '' })
   const [bad, setBad] = useState(false)
   if (d.meta) return <Navigate to={safeNext(next)} replace />
   return (
     <Page>
+      {old && <section className="mt-0! rounded-2xl bg-panel p-4"><h2>{t('gmove')}</h2><p className="soft mt-1 mb-3">{t('gmovep')}</p><button className="main" onClick={adopt}>{t('gyes')}</button></section>}
       <form noValidate className="grid gap-4" onSubmit={e => {
         e.preventDefault()
         const init = readInit(v)

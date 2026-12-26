@@ -81,6 +81,15 @@ describe('advice', () => {
   })
 })
 
+describe('guest records', () => {
+  const guest = data({ tx: [tx({ id: 'g', cat: 'mine' })], cats: [{ id: 'food', name: 'F', budget: 5, ord: 0 }, { id: 'mine', name: 'M', budget: 0, ord: 1 }] })
+  it('fill a new account completely', () => { expect(g.applyOps(emptyData(), g.guestOps(guest, emptyData()))).toEqual(guest) })
+  it('join an account in use without changing its balance start or types', () => {
+    const mine = data({ meta: { id: 'meta', init: { cash: 7, bank: 0, wallet: 0 } }, tx: [tx({ id: 'a' })], cats: [{ id: 'food', name: 'Mine', budget: 9, ord: 0 }] })
+    const r = g.applyOps(mine, g.guestOps(guest, mine))
+    expect(r.meta).toEqual(mine.meta); expect(r.tx.map(x => x.id)).toEqual(['a', 'g']); expect(r.cats.map(c => c.name)).toEqual(['Mine', 'M'])
+  })
+})
 describe('addresses', () => {
   const p = (s: string) => new URLSearchParams(s)
   it('filters survive a round trip', () => {

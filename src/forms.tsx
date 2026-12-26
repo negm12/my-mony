@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useBlocker } from 'react-router'
+import { Link, useBlocker } from 'react-router'
+import { firebaseConfig } from './firebase.config'
+import { askGuestLater, guestAsked, guestData } from './store'
 import { M, Seg, useApp } from './ctx'
 import type { Key } from './i18n'
 import { TwoStep } from './twostep'
@@ -312,7 +314,7 @@ function Settings() {
   }
   return (
     <>
-      {who && <div className="mb-8"><Account /></div>}
+      {who ? <div className="mb-8"><Account /></div> : firebaseConfig.apiKey && <div className="mb-8"><GuestAccount /></div>}
       <h2>{t('lang')}</h2>
       <div className="mt-3 mb-8"><Seg v={L ? 'ar' : 'en'} items={[['en', 'English'], ['ar', 'عربي']]} on={k => setL(k === 'ar' ? 1 : 0)} /></div>
       <Form title={t('initial')} submit={() => { const v = readInit(init); if (!v) return 'badnum'; save([{ c: 'meta', id: 'meta', v: { ...d.meta!, init: v } }]) }}>
@@ -327,6 +329,36 @@ function Settings() {
       </div>
       {leave && <button className="mt-6" disabled={busy} onClick={() => { setBusy(true); leave().catch(() => { setMsg('unsynced'); setBusy(false) }) }}>{t('logout')}</button>}
       <p className="err mt-2" role="alert">{msg && t(msg)}</p>
+    </>
+  )
+}
+
+/** On Home: invites a guest to make an account, or offers guest records to someone who just signed in. */
+export function GuestCard() {
+  const { t, who, adopt } = useApp()
+  const [show, setShow] = useState(() => !!firebaseConfig.apiKey && !guestAsked() && (!who || !!guestData()))
+  if (!show) return null
+  const hide = () => { askGuestLater(); setShow(false) }
+  return (
+    <section className="rounded-2xl bg-panel p-4">
+      <h2>{t(who ? 'gmove' : 'gcard')}</h2>
+      <p className="soft mt-1">{who ? `${t('gmovep')} ${t('gmove2')}` : t('gcardp')}</p>
+      <div className="mt-3 flex flex-wrap gap-3">
+        {who ? <button className="main" onClick={() => { adopt(); setShow(false) }}>{t('gadd')}</button> : <Link className={LINK} to="/signup">{t('signup')}</Link>}
+        <button className="bg-ground" onClick={hide}>{t('later')}</button>
+      </div>
+    </section>
+  )
+}
+const LINK = 'rounded-xl bg-rose px-4 py-2.5 font-semibold text-[#2b0c17]'
+
+function GuestAccount() {
+  const { t } = useApp()
+  return (
+    <>
+      <h2>{t('account')}</h2>
+      <p className="soft mt-2">{t('gcardp')}</p>
+      <div className="mt-3 flex flex-wrap items-center gap-4"><Link className={LINK} to="/signup">{t('signup')}</Link><Link className="py-2 text-rose" to="/login">{t('signin')}</Link></div>
     </>
   )
 }

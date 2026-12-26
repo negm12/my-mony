@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { TopExpenses, Why } from './advice'
 import { M, Meter, Nothing, S, Seg, TxRow, useApp } from './ctx'
-import { LockOffer } from './forms'
+import { GuestCard, LockOffer } from './forms'
 import type { Key } from './i18n'
 import * as g from './logic'
 import type { Period } from './logic'
@@ -82,6 +82,7 @@ export function Home() {
           })}
         </div>
       </section>
+      <GuestCard />
       <LockOffer />
       {lost > 0 && (
         <div className="alert row wrap">

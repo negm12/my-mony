@@ -21,6 +21,8 @@ export interface Ctx {
   cloud: typeof import('./cloud') | null
   /** Reads the signed-in person again after a change to the account. */
   refresh: () => void
+  /** Moves records from guest use into this account. */
+  adopt: () => void
   /** The last AI answer, kept until the app closes. */
   advice: Advice | null
   setAdvice: (a: Advice | null) => void

@@ -62,6 +62,10 @@ If Google retires the model, change `aiModel` in the same file.
 
 The app sends only totals, after you agree on the screen: monthly income and spending by type, budgets, total balance, total debts and your goal. On the free plan, Google may use what is sent to improve its products and people may review it.
 
+## Guest
+
+**Continue as guest** uses the app with no account. Records stay in that browser, with no sync, fingerprint lock or AI. After creating an account, the app offers to move them into it.
+
 ## Two-step login
 
 Run `bash scripts/two-step.sh` once in Google Cloud Shell. Each person then turns it on in the app: Settings, **Two-step login**. The email must be confirmed first. Codes come from an authenticator app, so there is no SMS cost.
