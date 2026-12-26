@@ -67,8 +67,14 @@ jobs:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker push "$IMAGE:$GITHUB_SHA"
-          docker push "$IMAGE:latest"
+          # The registry sometimes refuses the first try for a new package.
+          for tag in "$GITHUB_SHA" latest; do
+            for try in 1 2 3; do
+              docker push "$IMAGE:$tag" && break
+              [ "$try" = 3 ] && exit 1
+              sleep 10
+            done
+          done
 
   deploy:
     name: Deploy to Firebase

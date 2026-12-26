@@ -39,4 +39,4 @@ echo "5/5 Linking them"
 gcloud iam service-accounts add-iam-policy-binding "$ACCOUNT" --project="$PROJECT" --role=roles/iam.workloadIdentityUser \
   --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/$REPO" --quiet >/dev/null
 
-echo "Done. Wait about 5 minutes, then run the pipeline again on GitHub."
+echo "Done. Wait about 5 minutes, then on GitHub open Actions, choose the pipeline and press Run workflow."
