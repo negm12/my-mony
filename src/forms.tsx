@@ -1,0 +1,324 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { M, Seg, useApp, type Modal } from './ctx'
+import type { Key } from './i18n'
+import * as g from './logic'
+import type { Acc, Cat, Fixed, Name, Op, Tx, TxType } from './types'
+
+const str = (n?: number) => (n ? String(n / 100) : '')
+/** Keeps a built-in two-language name unless the text was changed. */
+const keepName = (old: Name | undefined, shown: string, typed: string): Name => (old && shown === typed ? old : typed)
+
+export function Dialog({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { const e = ref.current!; if (!e.open) e.showModal(); return () => e.close() }, [])
+  return <dialog ref={ref} onCancel={e => { e.preventDefault(); onClose() }} onClick={e => e.target === e.currentTarget && onClose()}>{children}</dialog>
+}
+
+/** submit returns the key of an error to show, or nothing when it saved. */
+function Form({ title, submit, del, delLabel = 'del', children }: { title: string; submit: () => Key | void; del?: () => void; delLabel?: Key; children: ReactNode }) {
+  const { t, open } = useApp()
+  const [err, setErr] = useState<Key | null>(null)
+  return (
+    <>
+      <h2>{title}</h2>
+      <form noValidate onSubmit={e => { e.preventDefault(); const r = submit(); if (r) setErr(r); else open(null) }}>
+        {children}
+        <p className="err" role="alert">{err && t(err)}</p>
+        <div className="row">
+          <button type="button" onClick={() => open(null)}>{t('cancel')}</button>
+          {del && <button type="button" onClick={() => { del(); open(null) }}>{t(delLabel)}</button>}
+          <button className="main flex-1">{t('save')}</button>
+        </div>
+      </form>
+    </>
+  )
+}
+function Amount({ v, on, label = 'amount', kind = '', focus }: { v: string; on: (v: string) => void; label?: Key; kind?: string; focus?: boolean }) {
+  const { t, cur } = useApp()
+  return <label className={`amt ${kind}`}>{t(label)} ({cur})<input inputMode="decimal" autoComplete="off" placeholder="0" dir="ltr" autoFocus={focus} value={v} onChange={e => on(e.target.value)} /></label>
+}
+function Place({ v, on, label }: { v: Acc; on: (a: Acc) => void; label: Key }) {
+  const { t } = useApp()
+  return <label>{t(label)}<select value={v} onChange={e => on(e.target.value as Acc)}>{g.ACCS.map(a => <option key={a} value={a}>{t(a)}</option>)}</select></label>
+}
+function Day({ v, on }: { v: string; on: (d: string) => void }) {
+  const { t, now } = useApp()
+  return <label>{t('date')}<input type="date" max={now} value={v} onChange={e => on(e.target.value)} /></label>
+}
+function Text({ v, on, label, max = 40, focus }: { v: string; on: (s: string) => void; label: Key; max?: number; focus?: boolean }) {
+  const { t } = useApp()
+  return <label>{t(label)}<input value={v} maxLength={max} autoFocus={focus} onChange={e => on(e.target.value)} /></label>
+}
+
+function TxForm({ tx = {} }: { tx?: Partial<Tx> }) {
+  const { d, t, nm, now, save, catName } = useApp()
+  const outs = d.cats.filter(c => !c.off).map(c => c.id)
+  const [type, setType] = useState<TxType>(tx.type ?? 'out')
+  const [amt, setAmt] = useState(str(tx.amt))
+  const [cat, setCat] = useState(tx.cat || outs[0] || 'other')
+  const [acc, setAcc] = useState<Acc>(tx.acc ?? 'cash')
+  const [to, setTo] = useState<Acc>(tx.to ?? 'cash')
+  const [date, setDate] = useState(tx.date ?? now)
+  const [note, setNote] = useState(nm(tx.note))
+  const base = type === 'out' ? outs : g.INCOME
+  const chips = base.includes(cat) ? base : [...base, cat]
+  const change = (k: TxType) => {
+    setType(k); setCat(k === 'out' ? outs[0] ?? 'other' : 'salary')
+    if (!tx.id) setAcc(k === 'out' ? 'cash' : 'bank')
+  }
+  const submit = () => {
+    const a = g.parseMoney(amt)
+    if (!(a > 0)) return 'badamt'
+    if (type === 'move' && acc === to) return 'same'
+    if (!date || date > now) return 'baddate'
+    const v: Tx = { id: tx.id ?? g.newId(), at: tx.at ?? Date.now(), date, type, amt: a, cat: type === 'move' ? '' : cat, acc, note: keepName(tx.note, nm(tx.note), note.trim()) }
+    if (type === 'move') v.to = to
+    if (tx.fid && type === 'out') v.fid = tx.fid
+    save([{ c: 'tx', id: v.id, v }])
+  }
+  return (
+    <Form title={t(tx.id ? 'edit' : 'add')} submit={submit} del={tx.id ? () => save([{ c: 'tx', id: tx.id!, v: null }], 'deleted') : undefined}>
+      <Seg v={type} items={[['out', t('out')], ['in', t('in')], ['move', t('move')]]} on={change} />
+      <Amount v={amt} on={setAmt} kind={type} focus={!tx.amt} />
+      {type !== 'move' && <div className="chips">{chips.map(k => <button key={k} type="button" aria-pressed={k === cat} onClick={() => setCat(k)}>{catName(k)}</button>)}</div>}
+      <div className="pair">
+        <Place label={type === 'in' ? 'into' : 'from'} v={acc} on={setAcc} />
+        {type === 'move' && <Place label="to" v={to} on={setTo} />}
+        <Day v={date} on={setDate} />
+      </div>
+      <Text label="note" v={note} on={setNote} max={60} />
+    </Form>
+  )
+}
+
+function DebtTxForm({ tx }: { tx: Tx }) {
+  const { d, t, now, save, txName } = useApp()
+  const b = d.debts.find(x => x.id === tx.did)!
+  const opening = tx.role === 'open'
+  const [amt, setAmt] = useState(str(tx.amt))
+  const [acc, setAcc] = useState(tx.acc)
+  const [date, setDate] = useState(tx.date)
+  const submit = () => {
+    const a = g.parseMoney(amt)
+    if (!(a > 0)) return 'badamt'
+    if (opening && a < g.debtPaid(d, b)) return 'lowdebt'
+    if (!opening && a > g.debtLeft(d, b) + tx.amt) return 'toomuch'
+    if (!date || date > now) return 'baddate'
+    save([{ c: 'tx', id: tx.id, v: { ...tx, amt: a, acc, date } }])
+  }
+  const del = () => {
+    const gone = opening ? g.debtTx(d, b.id) : [tx]
+    const ops: Op[] = gone.map(x => ({ c: 'tx', id: x.id, v: null }))
+    if (opening) ops.push({ c: 'debts', id: b.id, v: null })
+    save(ops, 'deleted')
+  }
+  return (
+    <Form title={txName(tx)} submit={submit} del={del} delLabel={opening ? 'deldebt' : 'del'}>
+      <Amount v={amt} on={setAmt} kind={tx.nb ? '' : tx.type} />
+      <div className="pair">{!tx.nb && <Place label={tx.type === 'in' ? 'into' : 'from'} v={acc} on={setAcc} />}<Day v={date} on={setDate} /></div>
+      {opening && <p className="soft">{t('deldn')}</p>}
+    </Form>
+  )
+}
+
+function DebtForm() {
+  const { t, now, save } = useApp()
+  const [dir, setDir] = useState<'owe' | 'owed'>('owe')
+  const [amt, setAmt] = useState('')
+  const [who, setWho] = useState('')
+  const [due, setDue] = useState('')
+  const [acc, setAcc] = useState<Acc>('cash')
+  const [moves, setMoves] = useState(true)
+  const submit = () => {
+    const a = g.parseMoney(amt)
+    if (!(a > 0)) return 'badamt'
+    if (!who.trim()) return 'badname'
+    const id = g.newId(), tid = g.newId()
+    const tx: Tx = { id: tid, at: Date.now(), date: now, type: dir === 'owe' ? 'in' : 'out', amt: a, cat: 'debt', acc, did: id, role: 'open' }
+    if (!moves) tx.nb = true
+    save([{ c: 'debts', id, v: { id, dir, who: who.trim(), due } }, { c: 'tx', id: tid, v: tx }])
+  }
+  return (
+    <Form title={t('adddebt')} submit={submit}>
+      <Seg v={dir} items={[['owe', t('owe')], ['owed', t('owed')]]} on={setDir} />
+      <Amount v={amt} on={setAmt} focus kind={!moves ? '' : dir === 'owe' ? 'in' : 'out'} />
+      <Text label="person" v={who} on={setWho} />
+      <div className="pair"><label>{t('due')}<input type="date" value={due} onChange={e => setDue(e.target.value)} /></label>{moves && <Place label={dir === 'owe' ? 'into' : 'from'} v={acc} on={setAcc} />}</div>
+      <label className="flex! min-h-11 items-center gap-2.5!"><input type="checkbox" className="min-h-0! size-[22px] flex-none accent-rose" checked={moves} onChange={e => setMoves(e.target.checked)} />{t('moves')}</label>
+    </Form>
+  )
+}
+
+function PayForm({ id }: { id: string }) {
+  const { d, t, now, save } = useApp()
+  const b = d.debts.find(x => x.id === id)!
+  const left = g.debtLeft(d, b)
+  const [amt, setAmt] = useState(str(left))
+  const [acc, setAcc] = useState<Acc>('cash')
+  const [date, setDate] = useState(now)
+  const k = b.dir === 'owe' ? 'out' : 'in'
+  const submit = () => {
+    const a = g.parseMoney(amt)
+    if (!(a > 0)) return 'badamt'
+    if (a > left) return 'toomuch'
+    if (!date || date > now) return 'baddate'
+    const tid = g.newId()
+    save([{ c: 'tx', id: tid, v: { id: tid, at: Date.now(), date, type: k, amt: a, cat: 'debt', acc, did: b.id, role: 'pay' } }])
+  }
+  return (
+    <Form title={`${t('pay')}: ${b.who}`} submit={submit}>
+      <Amount v={amt} on={setAmt} kind={k} />
+      <div className="pair"><Place label={k === 'out' ? 'from' : 'into'} v={acc} on={setAcc} /><Day v={date} on={setDate} /></div>
+    </Form>
+  )
+}
+
+function CatForm({ cat }: { cat?: Cat }) {
+  const { t, nm, save } = useApp()
+  const [name, setName] = useState(nm(cat?.name))
+  const [amt, setAmt] = useState(str(cat?.budget))
+  const fixed = !cat || cat.id === 'other' || cat.off
+  const submit = () => {
+    const b = amt.trim() ? g.parseMoney(amt) : 0
+    if (!name.trim()) return 'badname'
+    if (isNaN(b)) return 'badnum'
+    const v: Cat = { ...(cat ?? { id: g.newId(), ord: Date.now() }), name: keepName(cat?.name, nm(cat?.name), name.trim()), budget: b }
+    save([{ c: 'cats', id: v.id, v }])
+  }
+  return (
+    <Form title={t(cat ? 'edtype' : 'addtype')} submit={submit} del={fixed ? undefined : () => save([{ c: 'cats', id: cat.id, v: { ...cat, off: true, budget: 0 } }], 'deleted')}>
+      <Text label="name" v={name} on={setName} max={30} focus={!cat} />
+      <Amount label="budo" v={amt} on={setAmt} />
+      {!fixed && <p className="soft">{t('keepn')}</p>}
+    </Form>
+  )
+}
+
+function FixedForm({ fixed }: { fixed?: Fixed }) {
+  const { d, t, nm, save, catName } = useApp()
+  const ids = [...new Set([...d.cats.filter(c => !c.off).map(c => c.id), ...(fixed ? [fixed.cat] : [])])]
+  const [name, setName] = useState(nm(fixed?.name))
+  const [amt, setAmt] = useState(str(fixed?.amt))
+  const [cat, setCat] = useState(fixed?.cat ?? ids[0])
+  const [acc, setAcc] = useState<Acc>(fixed?.acc ?? 'bank')
+  const [day, setDay] = useState(String(fixed?.day ?? 1))
+  const submit = () => {
+    const a = g.parseMoney(amt), n = g.parseMoney(day) / 100
+    if (!name.trim()) return 'badname'
+    if (!(a > 0)) return 'badamt'
+    if (!(Number.isInteger(n) && n >= 1 && n <= 31)) return 'badday'
+    const v: Fixed = { id: fixed?.id ?? g.newId(), name: keepName(fixed?.name, nm(fixed?.name), name.trim()), amt: a, cat, acc, day: n }
+    save([{ c: 'fixed', id: v.id, v }])
+  }
+  return (
+    <Form title={t(fixed ? 'fixed' : 'addfix')} submit={submit} del={fixed && (() => save([{ c: 'fixed', id: fixed.id, v: null }], 'deleted'))}>
+      <Text label="name" v={name} on={setName} focus={!fixed} />
+      <Amount v={amt} on={setAmt} kind="out" />
+      <div className="pair">
+        <label>{t('type')}<select value={cat} onChange={e => setCat(e.target.value)}>{ids.map(k => <option key={k} value={k}>{catName(k)}</option>)}</select></label>
+        <Place label="from" v={acc} on={setAcc} />
+        <label>{t('dayn')}<input inputMode="numeric" dir="ltr" value={day} onChange={e => setDay(e.target.value)} /></label>
+      </div>
+    </Form>
+  )
+}
+
+function AssetForm({ asset }: { asset?: { id: string; name: Name; val: number } }) {
+  const { t, nm, save } = useApp()
+  const [name, setName] = useState(nm(asset?.name))
+  const [val, setVal] = useState(str(asset?.val))
+  const submit = () => {
+    const a = g.parseMoney(val)
+    if (!name.trim()) return 'badname'
+    if (!(a > 0)) return 'badamt'
+    const v = { id: asset?.id ?? g.newId(), name: keepName(asset?.name, nm(asset?.name), name.trim()), val: a }
+    save([{ c: 'assets', id: v.id, v }])
+  }
+  return (
+    <Form title={t(asset ? 'assets' : 'addasset')} submit={submit} del={asset && (() => save([{ c: 'assets', id: asset.id, v: null }], 'deleted'))}>
+      <Text label="name" v={name} on={setName} focus={!asset} />
+      <Amount label="value" v={val} on={setVal} />
+    </Form>
+  )
+}
+
+function CheckForm() {
+  const { d, t, cur, now, save } = useApp()
+  const [acc, setAcc] = useState<Acc>('cash')
+  const [amt, setAmt] = useState('')
+  const want = g.balance(d, acc), have = g.parseMoney(amt), gap = have - want
+  const submit = () => {
+    if (isNaN(have)) return 'badnum'
+    if (!gap) return
+    const id = g.newId()
+    save([{ c: 'tx', id, v: { id, at: Date.now(), date: now, type: gap < 0 ? 'out' : 'in', amt: Math.abs(gap), cat: gap < 0 ? 'missing' : 'other', acc } }])
+  }
+  return (
+    <Form title={t('check')} submit={submit}>
+      <p className="soft">{t('checkp')}</p>
+      <Place label="place" v={acc} on={a => { setAcc(a); setAmt('') }} />
+      <p>{t('expects')}: <M n={want} /> {cur}</p>
+      <Amount label="real" v={amt} on={setAmt} focus />
+      <p role="status" className="min-h-12 font-semibold">{!isNaN(gap) && (gap ? <><M n={Math.abs(gap)} /> {cur} {t(gap < 0 ? 'short' : 'extram')}</> : t('match'))}</p>
+    </Form>
+  )
+}
+
+export function InitFields({ v, on }: { v: Record<Acc, string>; on: (v: Record<Acc, string>) => void }) {
+  const { t, cur } = useApp()
+  return <>{g.ACCS.map(a => <label key={a}>{t(a)} ({cur})<input inputMode="decimal" placeholder="0" dir="ltr" value={v[a]} onChange={e => on({ ...v, [a]: e.target.value })} /></label>)}</>
+}
+export const readInit = (v: Record<Acc, string>) => {
+  const o = Object.fromEntries(g.ACCS.map(a => [a, v[a].trim() ? g.parseMoney(v[a]) : 0])) as Record<Acc, number>
+  return Object.values(o).some(isNaN) ? null : o
+}
+
+function Settings() {
+  const { d, t, L, setL, save, open, leave } = useApp()
+  const [init, setInit] = useState(() => Object.fromEntries(g.ACCS.map(a => [a, str(d.meta!.init[a])])) as Record<Acc, string>)
+  const [msg, setMsg] = useState<Key | null>(null)
+  const [busy, setBusy] = useState(false)
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ app: 'my-money', version: 1, data: d })], { type: 'application/json' }))
+    const a = Object.assign(document.createElement('a'), { href: url, download: `my-money-${g.today()}.json` })
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  const restore = async (f?: File) => {
+    const ops = f && g.readBackup(await f.text())
+    if (!ops) return setMsg('badfile')
+    save(ops, 'restored'); open(null)
+  }
+  return (
+    <>
+      <Form title={t('settings')} submit={() => { const v = readInit(init); if (!v) return 'badnum'; save([{ c: 'meta', id: 'meta', v: { id: 'meta', init: v } }]) }}>
+        <Seg v={L ? 'ar' : 'en'} items={[['en', 'English'], ['ar', 'عربي']]} on={k => setL(k === 'ar' ? 1 : 0)} />
+        <h2 className="mt-2">{t('initial')}</h2>
+        <p className="soft">{t('initn')}</p>
+        <InitFields v={init} on={setInit} />
+      </Form>
+      <h2 className="mt-8">{t('backup')}</h2>
+      <p className="soft my-2">{t('backupp')}</p>
+      <div className="row wrap justify-start!">
+        <button onClick={download}>{t('export')}</button>
+        <label className="relative flex! min-h-11 cursor-pointer items-center rounded-xl bg-ground px-4 text-base! text-white! focus-within:outline-2 focus-within:outline-rose">{t('import')}<input type="file" accept=".json,application/json" className="absolute inset-0 cursor-pointer opacity-0" onChange={e => { void restore(e.target.files?.[0]); e.target.value = '' }} /></label>
+      </div>
+      {leave && <button className="mt-6" disabled={busy} onClick={() => { setBusy(true); leave().catch(() => { setMsg('unsynced'); setBusy(false) }) }}>{t('logout')}</button>}
+      <p className="err mt-2" role="alert">{msg && t(msg)}</p>
+    </>
+  )
+}
+
+export function ModalBody({ m }: { m: Modal }) {
+  switch (m.k) {
+    case 'tx': return <TxForm tx={m.tx} />
+    case 'debtTx': return <DebtTxForm tx={m.tx} />
+    case 'debt': return <DebtForm />
+    case 'pay': return <PayForm id={m.debt.id} />
+    case 'cat': return <CatForm cat={m.cat} />
+    case 'fixed': return <FixedForm fixed={m.fixed} />
+    case 'asset': return <AssetForm asset={m.asset} />
+    case 'check': return <CheckForm />
+    case 'settings': return <Settings />
+  }
+}
