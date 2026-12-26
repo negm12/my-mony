@@ -62,6 +62,18 @@ If Google retires the model, change `aiModel` in the same file.
 
 The app sends only totals, after you agree on the screen: monthly income and spending by type, budgets, total balance, total debts and your goal. On the free plan, Google may use what is sent to improve its products and people may review it.
 
+## Pipeline
+
+Every push to `main` runs `.github/workflows/deploy.yml`:
+
+1. **Build and test**
+2. **Containerize**: builds an nginx image, checks that it serves the app, and saves it as `ghcr.io/negm12/my-mony`
+3. **Deploy to Firebase**: publishes the tested files and `firestore.rules`
+
+Pull requests run the first two steps and publish nothing. One-time setup: run `scripts/setup-deploy.sh` in Google Cloud Shell.
+
+Firebase Hosting serves files, not containers, so the image is a second copy that can run anywhere. To run it yourself after `npm run build`: `docker build -t my-money .`, then `docker run -p 8080:8080 my-money`.
+
 ## Screens and addresses
 
 | Address | Screen |

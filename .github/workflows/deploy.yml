@@ -1,0 +1,100 @@
+name: Build, test, containerize, deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build # checks the types, then builds dist
+      # The same files are put in the container and published, so what was tested is what ships.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  container:
+    name: Containerize
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Build the image
+        run: docker build --tag "$IMAGE:$GITHUB_SHA" --tag "$IMAGE:latest" .
+      - name: Check that the container serves the app
+        run: |
+          docker run --detach --name app --publish 8080:8080 "$IMAGE:$GITHUB_SHA"
+          for i in $(seq 20); do curl --silent --fail localhost:8080/ > /dev/null && break; sleep 1; done
+          curl --silent --fail localhost:8080/ | grep 'id="root"'
+          curl --silent --fail 'localhost:8080/transactions?type=debit' | grep 'id="root"'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' localhost:8080/assets/none.js)" = 404
+      - name: Container log
+        if: failure()
+        run: docker logs app
+      - name: Save the image to GitHub Packages
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:latest"
+
+  deploy:
+    name: Deploy to Firebase
+    needs: container
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: firebase-live
+    environment:
+      name: production
+      url: https://test-e77e7.firebaseapp.com
+    permissions:
+      contents: read
+      id-token: write # lets this job prove to Google which repository it is
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      # No password or key is stored in GitHub. scripts/setup-deploy.sh creates this trust once.
+      - uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/272124100040/locations/global/workloadIdentityPools/github/providers/my-mony
+          service_account: github-deploy@test-e77e7.iam.gserviceaccount.com
+      - run: npx --yes firebase-tools@16.0.1 deploy --only hosting,firestore:rules --project test-e77e7 --non-interactive
